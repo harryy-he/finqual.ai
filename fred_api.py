@@ -1,60 +1,20 @@
-import time
 import requests
 from datetime import datetime, timezone
-from collections import deque
 import pandas as pd
-
-
-class RateLimiter:
-    """
-    Token bucket rate limiter for FRED API.
-    
-    Limits requests to a specified number per minute.
-    Default: 120 requests/minute (FRED API limit).
-    """
-    
-    def __init__(self, requests_per_minute: int = 120):
-        self.requests_per_minute = requests_per_minute
-        self.min_interval = 60.0 / requests_per_minute  # seconds between requests
-        self.last_request_time = 0.0
-        self.request_times: deque = deque(maxlen=requests_per_minute)
-    
-    def wait(self) -> None:
-        """Wait if necessary to respect rate limit."""
-        now = time.time()
-        
-        # Remove requests older than 60 seconds
-        while self.request_times and now - self.request_times[0] > 60.0:
-            self.request_times.popleft()
-        
-        # If we've hit the limit, wait until oldest request is > 60 seconds old
-        if len(self.request_times) >= self.requests_per_minute:
-            oldest = self.request_times[0]
-            sleep_time = 60.0 - (now - oldest)
-            if sleep_time > 0:
-                time.sleep(sleep_time)
-                now = time.time()
-        
-        # Also enforce minimum interval between requests
-        elapsed = now - self.last_request_time
-        if elapsed < self.min_interval:
-            time.sleep(self.min_interval - elapsed)
-        
-        # Record this request
-        self.request_times.append(time.time())
-        self.last_request_time = time.time()
+from ratelimit import limits, sleep_and_retry
 
 
 class FredClient:
-    def __init__(self, api_key: str, requests_per_minute: int = 120):
+    def __init__(self, api_key: str):
         self.api_key = api_key
         self.headers = {
             "Accept": "application/json",
             "User-Agent": "python-client/1.0",
         }
-        self.rate_limiter = RateLimiter(requests_per_minute=requests_per_minute)
 
     # https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=79bd13604bbe0db51d65ce6dfdca87fb
+    @sleep_and_retry
+    @limits(calls=2, period=1)
     def get_series(
         self,
         series_id,
@@ -110,7 +70,6 @@ class FredClient:
         params = {k: v for k, v in params.items() if v is not None}
         base_url = "https://api.stlouisfed.org/fred/series/observations"
 
-        self.rate_limiter.wait()
         response = requests.get(base_url, params=params, headers=self.headers, timeout=10)
         response.raise_for_status()
 
@@ -119,6 +78,8 @@ class FredClient:
 
         return df
 
+    @sleep_and_retry
+    @limits(calls=2, period=1)
     def get_series_metadata(self, series_id) -> pd.DataFrame:
 
         params = {
@@ -129,7 +90,6 @@ class FredClient:
         params = {k: v for k, v in params.items() if v is not None}
         base_url = "https://api.stlouisfed.org/fred/series"
 
-        self.rate_limiter.wait()
         response = requests.get(base_url, params=params, headers=self.headers, timeout=10)
         response.raise_for_status()
 
@@ -173,18 +133,18 @@ class FredClient:
                 latest_obs = valid_snapshot.sort_values('date', ascending=False).iloc[0]
 
                 daily_results.append({
+                    'series_id': col_name,
                     'date': as_of,
                     'reference_period': latest_obs['date'],
-                    'series_id': col_name,
                     'value': latest_obs['value'],
                 })
 
             else:
                 # Handle cases where no data was yet released for the start of the timeline
                 daily_results.append({
+                    'series_id': None,
                     'date': as_of,
                     'reference_period': None,
-                    'series_id': None,
                     'value': None,
                 })
 
@@ -196,7 +156,7 @@ class FredClient:
 
         # ---
 
-        df_result = df_result[['date', 'reference_period', 'series_id', 'value']]
+        df_result = df_result[['series_id', 'date', 'reference_period', 'value']]
 
         return df_result
 
@@ -269,11 +229,11 @@ class FredClient:
 
                 # Build the Long Row
                 all_event_rows.append({
+                    'series_id': actual_label,
                     'release_date': actual_row['release_date'],
                     'reference_period': actual_row['reference_period'],
-                    'series_id': actual_label,
-                    'value': actual_row['actual_value'],
                     'revision_number': actual_row['revision_number'],
+                    'value': actual_row['actual_value'],
                     'forecast_source': f_label,
                     'forecast_value': latest_f,
                     'surprise': actual_row[
@@ -297,7 +257,8 @@ class FredClient:
 
     def get_release_growth(self, series_id: str, start_date: str,
                            method: str = "pct_change", annualise: bool = False,
-                           first_release_only: bool = False) -> pd.DataFrame:
+                           first_release_only: bool = False,
+                           labels: dict | None = None) -> pd.DataFrame:
 
         # Full vintage history (for prior lookups)
         df_hist = self.get_series(series_id, return_full_history=True)
@@ -326,6 +287,10 @@ class FredClient:
         # Ensure datetime
         df_events['release_date'] = pd.to_datetime(df_events['release_date'])
         df_events['reference_period'] = pd.to_datetime(df_events['reference_period'])
+
+        # Labels mapping
+        labels = labels or {}
+        series_label = labels.get(series_id, series_id)
 
         # --- Frequency inference
         # Frequency from FRED metadata
@@ -389,13 +354,14 @@ class FredClient:
                     growth = ((1 + growth) ** periods_per_year) - 1
 
             rows.append({
+                'series_id': series_label,
                 'release_date': event['release_date'],
                 'reference_period': event['reference_period'],
+                'revision_number': event['revision_number'],
                 'value': current_value,
                 'prior_reference_period': prior_period,
                 'prior_value': prior_value,
                 'growth': growth,
-                'revision_number': event['revision_number']
             })
 
         df_growth = pd.DataFrame(rows)
@@ -404,9 +370,6 @@ class FredClient:
             return df_growth
 
         df_growth = df_growth.sort_values(['release_date', 'reference_period'])
-
-        # Sort by date then source for best scannability
-        df_growth = df_growth.sort_values(by=['release_date', 'forecast_source'], ascending=[True, True])
 
         # Format dates to strings for final output
         df_growth['release_date'] = df_growth['release_date'].dt.strftime('%Y-%m-%d')
@@ -445,8 +408,8 @@ class FredClient:
 
 
 if __name__ == "__main__":
-    api_key = "79bd13604bbe0db51d65ce6dfdca87fb"
-    client = FredClient(api_key)
+    fred_key = "79bd13604bbe0db51d65ce6dfdca87fb"
+    client = FredClient(fred_key)
 
     # -------
 
@@ -472,6 +435,7 @@ if __name__ == "__main__":
         series_id="A191RL1Q225SBEA",
         start_date="2025-01-01",
         first_release_only=True,
+        labels={"A191RL1Q225SBEA": "GDP"}
     )
 
     # -------
@@ -483,7 +447,7 @@ if __name__ == "__main__":
     HY_SPREAD = "BAMLH0A0HYM2"
     JOBLESS_CLAIMS = "ICSA"
 
-    df_long = client.get_bulk_daily_series(
+    df_series_long = client.get_bulk_daily_series(
         series_ids=["A191RL1Q225SBEA", "STLENI"],
         start_date="2025-01-01",
         labels={"A191RL1Q225SBEA": "GDP"}
