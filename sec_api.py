@@ -158,6 +158,7 @@ class SecApi:
                 df_full[col] = pd.to_datetime(df_full[col]).dt.strftime('%Y-%m-%d')
 
         df_full["fy"] = pd.to_numeric(df_full["fy"], errors='coerce').astype('Int64')
+        df_full["val"] = pd.to_numeric(df_full["val"], errors='coerce').astype(float)
 
         return df_full
 
