@@ -48,7 +48,6 @@ class RateLimiter:
 class FredClient:
     def __init__(self, api_key: str, requests_per_minute: int = 120):
         self.api_key = api_key
-        self.base_url = "https://api.stlouisfed.org/fred/series/observations"
         self.headers = {
             "Accept": "application/json",
             "User-Agent": "python-client/1.0",
@@ -109,15 +108,33 @@ class FredClient:
             "sort_order": sort_order,
         }
         params = {k: v for k, v in params.items() if v is not None}
+        base_url = "https://api.stlouisfed.org/fred/series/observations"
 
         self.rate_limiter.wait()
-        response = requests.get(self.base_url, params=params, headers=self.headers, timeout=10)
+        response = requests.get(base_url, params=params, headers=self.headers, timeout=10)
         response.raise_for_status()
 
         json_response = response.json()
         df = pd.DataFrame(json_response["observations"])
 
         return df
+
+    def get_series_metadata(self, series_id) -> pd.DataFrame:
+
+        params = {
+            "series_id": series_id,
+            "api_key": self.api_key,
+            "file_type": 'json',
+        }
+        params = {k: v for k, v in params.items() if v is not None}
+        base_url = "https://api.stlouisfed.org/fred/series"
+
+        self.rate_limiter.wait()
+        response = requests.get(base_url, params=params, headers=self.headers, timeout=10)
+        response.raise_for_status()
+
+        json_response = response.json()
+        return json_response['seriess'][0]
 
     def get_daily_series(self, series_id: str, start_date: str,
                          label: str | None = None) -> pd.DataFrame:
@@ -255,7 +272,7 @@ class FredClient:
                     'release_date': actual_row['release_date'],
                     'reference_period': actual_row['reference_period'],
                     'series_id': actual_label,
-                    'actual_value': actual_row['actual_value'],
+                    'value': actual_row['actual_value'],
                     'revision_number': actual_row['revision_number'],
                     'forecast_source': f_label,
                     'forecast_value': latest_f,
@@ -277,6 +294,126 @@ class FredClient:
             'reference_period'].dt.strftime('%Y-%m-%d')
 
         return result_df
+
+    def get_release_growth(self, series_id: str, start_date: str,
+                           method: str = "pct_change", annualise: bool = False,
+                           first_release_only: bool = False) -> pd.DataFrame:
+
+        # Full vintage history (for prior lookups)
+        df_hist = self.get_series(series_id, return_full_history=True)
+
+        # Standardise dates
+        df_hist['date'] = pd.to_datetime(df_hist['date']).dt.normalize()
+        df_hist['realtime_start'] = pd.to_datetime(df_hist['realtime_start']).dt.normalize()
+        df_hist['realtime_end'] = pd.to_datetime(df_hist['realtime_end'], errors='coerce').dt.normalize()
+
+        # FRED open-ended dates (9999-12-31)
+        df_hist['realtime_end'] = df_hist['realtime_end'].fillna(pd.Timestamp.max.normalize())
+
+        # Filling null values with nan
+        df_hist['value'] = pd.to_numeric(df_hist['value'], errors='coerce')
+
+        # Release events
+        df_events = self.get_release_events(
+            series_id=series_id,
+            start_date=start_date,
+            first_release_only=first_release_only
+        )
+
+        if df_events.empty:
+            return df_events
+
+        # Ensure datetime
+        df_events['release_date'] = pd.to_datetime(df_events['release_date'])
+        df_events['reference_period'] = pd.to_datetime(df_events['reference_period'])
+
+        # --- Frequency inference
+        # Frequency from FRED metadata
+        metadata = self.get_series_metadata(series_id)
+        frequency = metadata["frequency_short"]
+
+        frequency_map = {
+            "D": {"offset": pd.DateOffset(days=1), "periods_per_year": 252},
+            "W": {"offset": pd.DateOffset(weeks=1), "periods_per_year": 52},
+            "BW": {"offset": pd.DateOffset(weeks=2), "periods_per_year": 26},
+            "M": {"offset": pd.DateOffset(months=1), "periods_per_year": 12},
+            "Q": {"offset": pd.DateOffset(months=3), "periods_per_year": 4},
+            "SA": {"offset": pd.DateOffset(months=6), "periods_per_year": 2},
+            "A": {"offset": pd.DateOffset(years=1), "periods_per_year": 1},
+        }
+
+        if frequency not in frequency_map:
+            raise ValueError(
+                f"Unsupported FRED frequency: {frequency}"
+            )
+
+        freq_info = frequency_map[frequency]
+
+        if method == "yoy":
+            offset = pd.DateOffset(years=1)
+        else:
+            offset = freq_info["offset"]
+
+        # ---
+
+        rows = []
+
+        for _, event in df_events.iterrows():
+
+            prior_period = event['reference_period'] - offset
+
+            # What prior value was live at this release?
+            prior_candidates = df_hist[
+                (df_hist['date'] == prior_period) &
+                (df_hist['realtime_start'] <= event['release_date']) &
+                (df_hist['realtime_end'] >= event['release_date'])
+                ]
+
+            if prior_candidates.empty:
+                continue
+
+            prior = prior_candidates.sort_values('realtime_start', ascending=False).iloc[0]
+
+            current_value = event['actual_value']
+            prior_value = prior['value']
+
+            # Growth calc
+            if method == "diff":
+                growth = current_value - prior_value
+
+            else:
+                growth = (current_value / prior_value) - 1
+
+                if annualise:
+                    periods_per_year = freq_info['periods_per_year']
+                    growth = ((1 + growth) ** periods_per_year) - 1
+
+            rows.append({
+                'release_date': event['release_date'],
+                'reference_period': event['reference_period'],
+                'value': current_value,
+                'prior_reference_period': prior_period,
+                'prior_value': prior_value,
+                'growth': growth,
+                'revision_number': event['revision_number']
+            })
+
+        df_growth = pd.DataFrame(rows)
+
+        if df_growth.empty:
+            return df_growth
+
+        df_growth = df_growth.sort_values(['release_date', 'reference_period'])
+
+        # Sort by date then source for best scannability
+        df_growth = df_growth.sort_values(by=['release_date', 'forecast_source'], ascending=[True, True])
+
+        # Format dates to strings for final output
+        df_growth['release_date'] = df_growth['release_date'].dt.strftime('%Y-%m-%d')
+        df_growth['reference_period'] = df_growth['reference_period'].dt.strftime('%Y-%m-%d')
+        df_growth['prior_reference_period'] = df_growth['prior_reference_period'].dt.strftime('%Y-%m-%d')
+
+        return df_growth
 
     def get_bulk_daily_series(self, series_ids: str | list[str],
                               start_date: str,
@@ -313,6 +450,12 @@ if __name__ == "__main__":
 
     # -------
 
+    df_gdp_meta = client.get_series_metadata(
+        series_id="A191RL1Q225SBEA",
+    )
+
+    # -------
+
     df_gdp_surprise = client.get_release_events(
         series_id="A191RL1Q225SBEA",
         forecast_ids=['STLENI', 'GDPNOW'],
@@ -324,6 +467,21 @@ if __name__ == "__main__":
     )
 
     # -------
+
+    df_gdp_growth = client.get_release_growth(
+        series_id="A191RL1Q225SBEA",
+        start_date="2025-01-01",
+        first_release_only=True,
+    )
+
+    # -------
+
+    GDP = "A191RL1Q225SBEA"
+    CPI = "CPIAUCSL"
+    PAYROLLS = "PAYEMS"
+    VIX = "VIXCLS"
+    HY_SPREAD = "BAMLH0A0HYM2"
+    JOBLESS_CLAIMS = "ICSA"
 
     df_long = client.get_bulk_daily_series(
         series_ids=["A191RL1Q225SBEA", "STLENI"],
