@@ -1,16 +1,59 @@
+import time
 import requests
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
+from collections import deque
 import pandas as pd
 
 
+class RateLimiter:
+    """
+    Token bucket rate limiter for FRED API.
+    
+    Limits requests to a specified number per minute.
+    Default: 120 requests/minute (FRED API limit).
+    """
+    
+    def __init__(self, requests_per_minute: int = 120):
+        self.requests_per_minute = requests_per_minute
+        self.min_interval = 60.0 / requests_per_minute  # seconds between requests
+        self.last_request_time = 0.0
+        self.request_times: deque = deque(maxlen=requests_per_minute)
+    
+    def wait(self) -> None:
+        """Wait if necessary to respect rate limit."""
+        now = time.time()
+        
+        # Remove requests older than 60 seconds
+        while self.request_times and now - self.request_times[0] > 60.0:
+            self.request_times.popleft()
+        
+        # If we've hit the limit, wait until oldest request is > 60 seconds old
+        if len(self.request_times) >= self.requests_per_minute:
+            oldest = self.request_times[0]
+            sleep_time = 60.0 - (now - oldest)
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+                now = time.time()
+        
+        # Also enforce minimum interval between requests
+        elapsed = now - self.last_request_time
+        if elapsed < self.min_interval:
+            time.sleep(self.min_interval - elapsed)
+        
+        # Record this request
+        self.request_times.append(time.time())
+        self.last_request_time = time.time()
+
+
 class FredClient:
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, requests_per_minute: int = 120):
         self.api_key = api_key
         self.base_url = "https://api.stlouisfed.org/fred/series/observations"
         self.headers = {
             "Accept": "application/json",
             "User-Agent": "python-client/1.0",
         }
+        self.rate_limiter = RateLimiter(requests_per_minute=requests_per_minute)
 
     # https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=79bd13604bbe0db51d65ce6dfdca87fb
     def get_series(
@@ -67,6 +110,7 @@ class FredClient:
         }
         params = {k: v for k, v in params.items() if v is not None}
 
+        self.rate_limiter.wait()
         response = requests.get(self.base_url, params=params, headers=self.headers, timeout=10)
         response.raise_for_status()
 
@@ -75,7 +119,8 @@ class FredClient:
 
         return df
 
-    def get_daily_series(self, series_id: str, start_date: str, label: str|None = None) -> pd.DataFrame:
+    def get_daily_series(self, series_id: str, start_date: str,
+                         label: str | None = None) -> pd.DataFrame:
         """
         Returns a daily-indexed time series for a given series FRED ID.
         It gives the point-in-time data.
@@ -202,8 +247,7 @@ class FredClient:
                     (f_history['realtime_start'] < actual_row['release_date'])
                     ]
 
-                latest_f = \
-                f_match.sort_values('realtime_start', ascending=False).iloc[0][
+                latest_f = f_match.sort_values('realtime_start', ascending=False).iloc[0][
                     'value'] if not f_match.empty else None
 
                 # Build the Long Row
@@ -269,13 +313,6 @@ if __name__ == "__main__":
 
     # -------
 
-    df_GDP = client.get_daily_series(
-        series_id="A191RL1Q225SBEA",
-        start_date="2025-01-01",
-    )
-
-    # -------
-
     df_gdp_surprise = client.get_release_events(
         series_id="A191RL1Q225SBEA",
         forecast_ids=['STLENI', 'GDPNOW'],
@@ -285,15 +322,6 @@ if __name__ == "__main__":
                 "STLENI": "STLENI",
                 "GDPNOW": "GDPNOW"}
     )
-
-    # -------
-
-    # df_enriched = df_GDP.merge(
-    #     df_gdp_surprise[['release_date', 'surprise_STLENI']],
-    #     left_on='date',
-    #     right_on='release_date',
-    #     how='left'
-    # )
 
     # -------
 
