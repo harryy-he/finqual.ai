@@ -120,6 +120,8 @@ class FredClient:
 
         daily_results = []
 
+        # TODO: can change to just search on unique realtime_start and then ffill
+
         # 3. Efficient Point-in-Time Scan
         # We iterate through the timeline to find the state of the world on that day
         for as_of in timeline:
@@ -160,6 +162,7 @@ class FredClient:
 
         return df_result
 
+    # TODO: add rolling z-scores, revision volatility
     def get_release_events(self, series_id: str, start_date: str,
                            first_release_only: bool = True,
                            forecast_ids: list | None = None,
@@ -377,6 +380,9 @@ class FredClient:
         df_growth['prior_reference_period'] = df_growth['prior_reference_period'].dt.strftime('%Y-%m-%d')
 
         return df_growth
+
+    # TODO: add method that get_surprise_signal that
+    # def get_surprise_signal(self, series_id, forecast_id, start_date):
 
     def get_bulk_daily_series(self, series_ids: str | list[str],
                               start_date: str,
