@@ -2,7 +2,7 @@ import pandas as pd
 import requests
 import io
 
-class SecApi:
+class EdgarClient:
     """
     Interface for interacting with SEC EDGAR endpoints and standardized financial data.
 
@@ -39,70 +39,106 @@ class SecApi:
 
     def _resolve_company_identity(self) -> dict:
         """
-        Resolves ticker/CIK using the master ticker file which includes
-        historical and inactive entries.
+        Resolves ticker/CIK using primary and secondary SEC mapping files.
         """
-        # This file is tab-delimited and contains historical mappings
+        identifier = str(self.identifier).casefold().lstrip('0')
+
+        # 1. Try the standard ticker.txt (Historical/Broad)
+        result = self._search_ticker_txt(identifier)
+
+        # 2. Fallback to company_tickers_exchange.json (Active/Detailed)
+        if result is None:
+            result = self._search_company_exchange_json(identifier)
+
+        if not result:
+            raise ValueError(f"No CIK found for {self.identifier} in SEC records.")
+
+        # Always ensure 10-digit padding
+        result['cik'] = str(result['cik']).zfill(10)
+        return result
+
+    def _search_ticker_txt(self, identifier: str):
         url = "https://www.sec.gov/include/ticker.txt"
-
         response = requests.get(url, headers=self.headers)
-        response.raise_for_status()
 
-        # The file has no header, it's just: ticker <tab> cik
-        df = pd.read_csv(
-            io.StringIO(response.text),
-            sep='\t',
-            names=['ticker', 'cik'],
-            dtype={'ticker': str, 'cik': str}
-        )
+        df = pd.read_csv(io.StringIO(response.text), sep='\t',names=['ticker', 'cik'], dtype=str)
 
-        # Search logic
-        mask = (df['ticker'].str.casefold() == str(self.identifier).casefold()) | \
-               (df['cik'] == str(self.identifier).lstrip('0'))
+        mask = (df['ticker'].str.casefold() == identifier) | (df['cik'] == identifier)
+        match = df[mask]
 
-        result = df[mask]
+        return match.iloc[0].to_dict() if not match.empty else None
 
-        if result.empty:
-            raise ValueError(f"No CIK found for {self.identifier} in historical records.")
+    def _search_company_exchange_json(self, identifier: str):
+        url = "https://www.sec.gov/files/company_tickers_exchange.json"
+        response = requests.get(url, headers=self.headers)
+        data = response.json()
 
-        # Format output
-        match = result.iloc[0].to_dict()
-        match['cik'] = match['cik'].zfill(10)
+        # This JSON structure is: {"fields": [...], "data": [[...], [...]]}
+        df = pd.DataFrame(data['data'], columns=data['fields'])
+        df['cik'] = df['cik'].astype(str)
 
-        # Note: ticker.txt ONLY contains ticker and CIK.
-        # Names and Exchanges are usually only in the 'active' files.
-        return match
+        mask = (df['ticker'].str.casefold() == identifier) | (df['cik'] == identifier)
+        match = df[mask]
+
+        return match.iloc[0].to_dict() if not match.empty else None
 
     def get_submissions(self) -> pd.DataFrame:
         """
-        Retrieves the full submission history for the entity and
-        returns it as a flattened pandas DataFrame.
+        Retrieves the complete submission history for the entity by traversing
+        the primary submission file and all archived historical files.
         """
-        cik = self.identity['cik']
-        url = f"https://data.sec.gov/submissions/CIK{cik}.json"
+        cik = str(self.identity['cik']).zfill(10)
+        base_url = "https://data.sec.gov/submissions/"
+        primary_url = f"{base_url}CIK{cik}.json"
 
-        response = requests.get(url, headers=self.headers)
+        response = requests.get(primary_url, headers=self.headers)
         response.raise_for_status()
         data = response.json()
 
-        # The 'filings' key contains a 'recent' dictionary where values are lists
-        # e.g., {"accessionNumber": ["..."], "filingDate": ["..."]}
-        recent_filings = data.get('filings', {}).get('recent', {})
+        # 1. Start with the 'recent' filings in the main file
+        all_filings_list = []
+        recent_data = data.get('filings', {}).get('recent', {})
+        if recent_data:
+            all_filings_list.append(pd.DataFrame(recent_data))
 
-        if not recent_filings:
+        # 2. Check for archived files in the 'files' key
+        # Format: [{"name": "CIK0000007084-submissions-001.json", ...}, ...]
+        archived_files = data.get('filings', {}).get('files', [])
+
+        for file_info in archived_files:
+            file_name = file_info.get('name')
+            if not file_name:
+                continue
+
+            archive_url = f"{base_url}{file_name}"
+
+            try:
+                archive_res = requests.get(archive_url, headers=self.headers)
+                archive_res.raise_for_status()
+                archive_data = archive_res.json()
+
+                # Archived files have the columns/values directly at the top level
+                # or nested. Usually, they mirror the 'recent' structure.
+                if archive_data:
+                    all_filings_list.append(pd.DataFrame(archive_data))
+            except Exception as e:
+                print(f"Warning: Could not retrieve archive {file_name}: {e}")
+
+        if not all_filings_list:
             return pd.DataFrame()
 
-        # Pandas can handle this dictionary-of-lists format directly
-        df = pd.DataFrame(recent_filings)
+        # 3. Combine all chunks
+        df = pd.concat(all_filings_list, ignore_index=True)
 
-        # Convert date strings to datetime objects for easier analysis
+        # 4. Standard Processing
         date_cols = ['filingDate', 'reportDate', 'acceptanceDateTime']
         for col in date_cols:
             if col in df.columns:
-                df[col] = pd.to_datetime(df[col])
+                df[col] = pd.to_datetime(df[col], errors='coerce')
 
-        # Clean up: Sort by newest first
-        df = df.sort_values('filingDate', ascending=False)
+        # Sort by newest first and drop any duplicates that might overlap
+        # between the primary and archive files
+        df = df.sort_values('filingDate', ascending=False).drop_duplicates(subset=['accessionNumber'])
 
         return df
 
@@ -162,9 +198,10 @@ class SecApi:
 
         return df_full
 
+
 if __name__ == '__main__':
 
-    test = SecApi("789019")
+    test = EdgarClient("789019")
     identity = test.identity
     submissions = test.get_submissions()
     facts = test.get_facts()
