@@ -9,7 +9,6 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 import pandas as pd
-from typing import Dict
 from providers.base_provider import BaseProvider
 
 
