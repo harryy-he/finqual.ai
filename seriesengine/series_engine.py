@@ -1,5 +1,13 @@
 from __future__ import annotations
 from datetime import datetime, timezone
+import sys
+from pathlib import Path
+
+# Add project root to path for imports
+_project_root = Path(__file__).parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
 import pandas as pd
 from typing import Dict
 from providers.base_provider import BaseProvider
@@ -345,5 +353,52 @@ class SeriesEngine:
         
         # Format date back to string
         daily_df["date"] = daily_df["date"].dt.strftime("%Y-%m-%d")
-        
+
         return daily_df
+
+
+if __name__ == "__main__":
+    from providers.fred_provider import FredProvider
+
+    fred_key = "79bd13604bbe0db51d65ce6dfdca87fb"
+    provider = FredProvider(fred_key)
+    engine = SeriesEngine(provider=provider)
+
+    series_id = "A191RL1Q225SBEA"  # Real GDP
+    start_date = "2024-01-01"
+
+    print("=" * 60)
+    print("1. get_release_events()")
+    print("=" * 60)
+    df = engine.get_release_events(series_id, start_date, first_release_only=True)
+    print(df.to_string())
+    print()
+
+    print("=" * 60)
+    print("2. get_daily_series()")
+    print("=" * 60)
+    df = engine.get_daily_series(series_id, start_date)
+    print(df.head(10).to_string())
+    print(f"... ({len(df)} total rows)")
+    print()
+
+    print("=" * 60)
+    print("3. get_growth()")
+    print("=" * 60)
+    df = engine.get_growth(series_id, start_date, method="pct_change", annualise=False)
+    print(df.to_string())
+    print()
+
+    print("=" * 60)
+    print("4. get_revision_stats()")
+    print("=" * 60)
+    df = engine.get_revision_stats(series_id, start_date)
+    print(df.to_string())
+    print()
+
+    print("=" * 60)
+    print("5. get_descriptive_stats()")
+    print("=" * 60)
+    df = engine.get_descriptive_stats(series_id, start_date, window=30)
+    print(df.head(10).to_string())
+    print(f"... ({len(df)} total rows)")
