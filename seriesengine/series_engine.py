@@ -37,6 +37,7 @@ class SeriesEngine:
         self,
         series_id: str,
         start_date: str,
+        as_of_date: str | None = None,  # New
         first_release_only: bool = True,
         labels: dict | None = None,
         provider: BaseProvider | None = None,
@@ -58,6 +59,10 @@ class SeriesEngine:
         labels = labels or {}
 
         df = p.fetch_vintages(series_id, start_date).sort_values(["date", "realtime_start"])
+
+        if as_of_date:
+            as_of_dt = pd.to_datetime(as_of_date).normalize()
+            df = df[pd.to_datetime(df["realtime_start"]) < as_of_dt].copy()
 
         # Standardize types
         df["date"] = pd.to_datetime(df["date"]).dt.normalize()
@@ -88,67 +93,68 @@ class SeriesEngine:
         self,
         series_id: str,
         start_date: str,
+        as_of_date: str | None = None,
         label: str | None = None,
         provider: BaseProvider | None = None,
     ) -> pd.DataFrame:
-        """
-        Get daily forward-filled series.
-        
-        Parameters:
-            series_id: The data series identifier
-            start_date: Start date for the series
-            label: Optional label override
-            provider: Data provider instance
-            
-        Returns:
-            DataFrame with columns: series_id, date, reference_period, value
-        """
+
         p = self._provider_or_raise(provider)
         df = p.fetch_vintages(series_id, start_date)
 
-        # Standardize types
+        if as_of_date:
+            as_of_dt = pd.to_datetime(as_of_date).normalize()
+            df = df[pd.to_datetime(df["realtime_start"]) < as_of_dt].copy()
+
+        # 1. Standardize types (Ensure naive datetimes for joining)
         df["realtime_start"] = pd.to_datetime(df["realtime_start"]).dt.normalize()
-        df["realtime_end"] = pd.to_datetime(df["realtime_end"]).dt.normalize()
         df["date"] = pd.to_datetime(df["date"]).dt.normalize()
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
 
-        # Creating timeline
-        timeline = pd.date_range(start=start_date, end=datetime.now(timezone.utc).strftime("%Y-%m-%d"), freq="D")
+        # merge_asof requires the 'right' dataframe to be sorted by the join key
+        df = df.sort_values("realtime_start")
+
+        # 2. Create the timeline
+        end_dt = pd.Timestamp.now(tz=timezone.utc).replace(tzinfo=None).normalize()
+        start_dt = pd.to_datetime(start_date).normalize()
+
+        timeline = pd.DataFrame({
+            "date_idx": pd.date_range(start=start_dt, end=end_dt, freq="D")
+        })
+
+        # 3. Vectorized Point-in-Time Join
+        # This finds the latest vintage where realtime_start <= calendar_date
+        daily = pd.merge_asof(
+            timeline,
+            df,
+            left_on="date_idx",
+            right_on="realtime_start",
+            direction="backward"
+        )
+
+        # 4. Formatting to match your specific output requirements
         col_name = label if label else series_id
-        rows = []
+        daily["series_id"] = col_name
 
-        # Forward-fill logic: for each day, get the latest valid value
-        for as_of in timeline:
-            mask = (df["realtime_start"] <= as_of) & (df["realtime_end"] >= as_of)
-            valid = df[mask]
-            if not valid.empty:
-                latest = valid.sort_values("date", ascending=False).iloc[0]
-                rows.append({
-                    "series_id": col_name,
-                    "date": as_of,
-                    "reference_period": latest["date"],
-                    "value": latest["value"]
-                })
-            else:
-                rows.append({
-                    "series_id": col_name,
-                    "date": as_of,
-                    "reference_period": None,
-                    "value": None
-                })
+        # Rename columns
+        daily = daily.rename(columns={
+            "date_idx": "date",
+            "date": "reference_period"
+        })
 
-        df_daily = pd.DataFrame(rows)
+        # Formatting dates
+        daily["date"] = daily["date"].dt.strftime("%Y-%m-%d")
+        daily["reference_period"] = pd.to_datetime(daily["reference_period"]).dt.strftime("%Y-%m-%d")
 
-        # Formatting date columns
-        df_daily["date"] = df_daily["date"].dt.strftime("%Y-%m-%d")
-        df_daily["reference_period"] = pd.to_datetime(df_daily["reference_period"]).dt.strftime("%Y-%m-%d")
+        # Final column selection
+        daily = daily[["series_id", "date", "reference_period", "value"]]
 
-        return df_daily[["series_id", "date", "reference_period", "value"]]
+        return daily
 
     def get_growth(
         self,
         series_id: str,
         start_date: str,
+        as_of_date: str | None = None,
         method: str = "pct_change",
         annualise: bool = False,
         first_release_only: bool = True,
@@ -171,13 +177,17 @@ class SeriesEngine:
         p = self._provider_or_raise(provider)
 
         # Get release events
-        df_events = self.get_release_events(series_id, start_date, first_release_only, provider=p)
+        df_events = self.get_release_events(series_id, start_date, as_of_date, first_release_only, provider=p)
         
         if df_events.empty:
             return pd.DataFrame()
 
         # Get full history for prior-period lookups
         df_hist = p.fetch_vintages(series_id, "1999-12-31")
+
+        if as_of_date:
+            as_of_dt = pd.to_datetime(as_of_date).normalize()
+            df_hist = df_hist[pd.to_datetime(df_hist["realtime_start"]) < as_of_dt].copy()
 
         # Standardize history
         df_hist["date"] = pd.to_datetime(df_hist["date"]).dt.normalize()
@@ -234,10 +244,11 @@ class SeriesEngine:
 
         return result
 
-    def get_revision_stats(
+    def get_revisions(
         self,
         series_id: str,
         start_date: str,
+        as_of_date: str | None = None,
         provider: BaseProvider | None = None,
     ) -> pd.DataFrame:
         """
@@ -246,6 +257,7 @@ class SeriesEngine:
         Parameters:
             series_id: The data series identifier
             start_date: Start date for analysis
+            as_of_date: As of date
             provider: Data provider instance
             
         Returns:
@@ -254,6 +266,11 @@ class SeriesEngine:
         p = self._provider_or_raise(provider)
         
         df = p.fetch_vintages(series_id, start_date)
+
+        if as_of_date:
+            as_of_dt = pd.to_datetime(as_of_date).normalize()
+            # Only keep records that were known BEFORE the as_of_date
+            df = df[pd.to_datetime(df["realtime_start"]) < as_of_dt].copy()
         
         # Standardize types
         df["date"] = pd.to_datetime(df["date"]).dt.normalize()
@@ -264,7 +281,7 @@ class SeriesEngine:
         df["revision_number"] = df.groupby("date").cumcount() + 1
         
         # Filter to periods with revisions (more than 1 revision)
-        revisions = df.groupby("date").filter(lambda x: len(x) > 1)
+        revisions = df.groupby("date").filter(lambda x: len(x) > 0)
         
         if revisions.empty:
             return pd.DataFrame()
@@ -273,87 +290,116 @@ class SeriesEngine:
         stats = []
         for ref_date, group in revisions.groupby("date"):
             values = group.sort_values("realtime_start")["value"]
+
             first_val = values.iloc[0]
             latest_val = values.iloc[-1]
-            
-            # Magnitude: absolute change from first to latest
+
+            dates = group.sort_values("realtime_start")["realtime_start"]
+            first_date = dates.iloc[0]
+            latest_date = dates.iloc[-1]
+
+            # Raw change
             magnitude = latest_val - first_val
-            
-            # Direction: 1 if upward, -1 if downward, 0 if unchanged
-            direction = 1 if magnitude > 0 else (-1 if magnitude < 0 else 0)
+
+            # Relative change (often more useful for features)
+            magnitude_pct = (latest_val / first_val - 1) if first_val != 0 else 0
+
+            # Peak-to-Trough Volatility (Did the number bounce around?)
+            revision_range = values.max() - values.min()
             
             # Std dev of revisions
             std_dev = values.std() if len(values) > 1 else 0
-            
+
             stats.append({
                 "series_id": series_id,
                 "reference_period": ref_date,
+                "first_release_date": first_date,
+                "last_revision_date": latest_date,  # THE POINT-IN-TIME KEY
                 "revision_count": len(values),
                 "first_value": first_val,
                 "latest_value": latest_val,
                 "revision_magnitude": magnitude,
-                "revision_direction": direction,
-                "revision_std_dev": std_dev
+                "revision_pct": magnitude_pct,
+                "revision_direction": 1 if magnitude > 0 else (-1 if magnitude < 0 else 0),
+                "revision_volatility": revision_range,  # Useful for detecting "noisy" data
+                "std_dev": std_dev
             })
         
         result = pd.DataFrame(stats)
         
         if not result.empty:
+            # Z-score
+            mags = result["revision_magnitude"]
+            result["revision_z_score"] = (mags - mags.mean()) / mags.std()
+
+            # Formatting date
             result["reference_period"] = pd.to_datetime(result["reference_period"]).dt.strftime("%Y-%m-%d")
+            result["first_release_date"] = pd.to_datetime(result["first_release_date"]).dt.strftime("%Y-%m-%d")
+            result["last_revision_date"] = pd.to_datetime(result["last_revision_date"]).dt.strftime("%Y-%m-%d")
         
         return result
 
-    def get_descriptive_stats(
+    def get_stats(
         self,
         series_id: str,
         start_date: str,
-        window: int = 30,
+        as_of_date: str | None = None,
+        window: int = 12,  # Represents observations (e.g., 12 months, 4 quarters)
+        method: str = "growth",  # "growth" or "level"
         provider: BaseProvider | None = None,
     ) -> pd.DataFrame:
         """
-        Calculate rolling statistics (std dev, z-score, percentile rank).
-        
-        Parameters:
-            series_id: The data series identifier
-            start_date: Start date for analysis
-            window: Rolling window size (default 30 days)
-            provider: Data provider instance
-            
-        Returns:
-            DataFrame with rolling descriptive statistics
+        Calculate rolling statistics based on release events (sparse data).
         """
-        # Get daily series
-        daily_df = self.get_daily_series(series_id, start_date, provider=provider)
-        
-        if daily_df.empty or "value" not in daily_df.columns:
-            return pd.DataFrame()
-        
-        # Convert to datetime for calculations
-        daily_df["date"] = pd.to_datetime(daily_df["date"])
-        
-        # Drop NaN values for calculations
-        values = daily_df["value"].dropna()
-        
-        if len(values) < 2:
-            return daily_df
-        
-        # Calculate rolling stats
-        rolling_std = values.rolling(window=window, min_periods=1).std()
-        rolling_mean = values.rolling(window=window, min_periods=1).mean()
-        
-        # Z-score: (value - rolling_mean) / rolling_std
-        daily_df["z_score"] = (daily_df["value"] - rolling_mean) / rolling_std
-        
-        # Percentile rank: percent of values below current value
-        daily_df["percentile_rank"] = values.rank(pct=True) * 100
-        
-        # Rolling standard deviation
-        daily_df["rolling_std"] = rolling_std
-        
-        # Format date back to string
-        daily_df["date"] = daily_df["date"].dt.strftime("%Y-%m-%d")
+        requested_start = pd.to_datetime(start_date).normalize()
+        warmup_start = (requested_start - pd.DateOffset(years=15)).strftime("%Y-%m-%d")
 
-        return daily_df
+        # 1. Choose the data source, Note that this is for FIRST RELEASES
+        if method == "growth":
+            # Returns [release_date, reference_period, growth, actual_value, ...]
+            df = self.get_growth(series_id, warmup_start, provider=provider)
+            target_col = "growth"
+
+        else:
+            # Returns [release_date, reference_period, actual_value, ...]
+            df = self.get_release_events(series_id, warmup_start, as_of_date, provider=provider)
+            target_col = "actual_value"
+
+        if df.empty:
+            return pd.DataFrame()
+
+        # Ensure we are working with numeric values
+        vals = df[target_col]
+
+        # 2. Calculate Rolling Metrics
+        # These look back across the last 'N' actual data releases
+        rolling_mean = vals.rolling(window=window, min_periods=min(window, 2)).mean()
+        rolling_std = vals.rolling(window=window, min_periods=min(window, 2)).std()
+
+        # 3. Add Analytics
+        df["rolling_mean"] = rolling_mean
+        df["rolling_std"] = rolling_std
+
+        # Z-Score: (Current Value - Mean of last N releases) / Std of last N releases
+        df["z_score"] = (df[target_col] - rolling_mean) / rolling_std
+
+        # Percentile Rank (Expanding or Rolling)
+        # Expanding gives the rank relative to all history seen so far
+        df["percentile_rank"] = vals.rank(pct=True) * 100
+
+        df["release_date_dt"] = pd.to_datetime(df["release_date"])
+        df = df[df["release_date_dt"] >= requested_start].copy()
+
+        # 4. Final Column Order
+        cols = [
+            "series_id", "release_date", "reference_period", target_col,
+            "rolling_mean", "rolling_std", "z_score", "percentile_rank"
+        ]
+
+        df["release_date"] = pd.to_datetime(df["release_date"]).dt.strftime("%Y-%m-%d")
+        df["reference_period"] = pd.to_datetime(df["reference_period"]).dt.strftime("%Y-%m-%d")
+
+        return df[cols]
 
 
 if __name__ == "__main__":
@@ -363,41 +409,30 @@ if __name__ == "__main__":
     provider = FredProvider(fred_key)
     engine = SeriesEngine(provider=provider)
 
-    series_id = "A191RL1Q225SBEA"  # Real GDP
-    start_date = "2024-01-01"
+    series_idd = "A191RL1Q225SBEA"  # Real GDP
+    start_dates = "2024-01-01"
 
     print("=" * 60)
     print("1. get_release_events()")
     print("=" * 60)
-    df = engine.get_release_events(series_id, start_date, first_release_only=True)
-    print(df.to_string())
-    print()
+    df = engine.get_release_events(series_idd, start_dates, first_release_only=False)
 
     print("=" * 60)
     print("2. get_daily_series()")
     print("=" * 60)
-    df = engine.get_daily_series(series_id, start_date)
-    print(df.head(10).to_string())
-    print(f"... ({len(df)} total rows)")
-    print()
+    df_daily = engine.get_daily_series(series_idd, start_dates)
 
     print("=" * 60)
     print("3. get_growth()")
     print("=" * 60)
-    df = engine.get_growth(series_id, start_date, method="pct_change", annualise=False)
-    print(df.to_string())
-    print()
+    df_growth = engine.get_growth(series_idd, start_dates, method="pct_change", annualise=False)
 
     print("=" * 60)
     print("4. get_revision_stats()")
     print("=" * 60)
-    df = engine.get_revision_stats(series_id, start_date)
-    print(df.to_string())
-    print()
+    df_revis = engine.get_revisions(series_idd, start_dates, "2025-12-31")
 
     print("=" * 60)
     print("5. get_descriptive_stats()")
     print("=" * 60)
-    df = engine.get_descriptive_stats(series_id, start_date, window=30)
-    print(df.head(10).to_string())
-    print(f"... ({len(df)} total rows)")
+    df_stats = engine.get_stats(series_idd, start_dates, window=12)
