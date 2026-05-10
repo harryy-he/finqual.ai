@@ -10,6 +10,7 @@ if str(_project_root) not in sys.path:
 
 import pandas as pd
 from providers.base_provider import BaseProvider
+from seriesengine.pit_frame import PITDataFrame
 
 
 class SeriesEngineV2:
@@ -22,6 +23,8 @@ class SeriesEngineV2:
       split into current events and full history for prior-period lookups
     - get_revisions() computes revision stats from grouped release events (all revisions)
     - get_stats() uses buffered release events/growth for warmup period
+    
+    All methods return PITDataFrame, enabling .to_pit_series() for daily PIT conversion.
     
     The buffering pattern: internally buffer the start_date by 15 years to ensure
     sufficient history for rolling calculations, then filter results back to the
@@ -56,7 +59,7 @@ class SeriesEngineV2:
         first_release_only: bool = True,
         labels: dict | None = None,
         provider: BaseProvider | None = None,
-    ) -> pd.DataFrame:
+    ) -> PITDataFrame:
         """
         Get release events (when data was released) for a series.
         
@@ -72,7 +75,7 @@ class SeriesEngineV2:
             provider: Data provider instance
             
         Returns:
-            DataFrame with columns: series_id, release_date, reference_period, actual_value, revision_number
+            PITDataFrame with columns: series_id, release_date, reference_period, actual_value, revision_number
         """
         p = self._provider_or_raise(provider)
         labels = labels or {}
@@ -119,7 +122,10 @@ class SeriesEngineV2:
         df_event["release_date"] = df_event["release_date"].dt.strftime("%Y-%m-%d")
         df_event["reference_period"] = pd.to_datetime(df_event["reference_period"]).dt.strftime("%Y-%m-%d")
 
-        return df_event[["series_id", "release_date", "reference_period", "actual_value", "revision_number"]]
+        return PITDataFrame(
+            df_event[["series_id", "release_date", "reference_period", "actual_value", "revision_number"]],
+            pit_date_col="release_date",
+        )
 
     def get_daily_series(
         self,
@@ -128,7 +134,7 @@ class SeriesEngineV2:
         as_of_date: str | None = None,
         label: str | None = None,
         provider: BaseProvider | None = None,
-    ) -> pd.DataFrame:
+    ) -> PITDataFrame:
         """
         Build a daily point-in-time series from release events.
         
@@ -143,7 +149,7 @@ class SeriesEngineV2:
             provider: Data provider instance
             
         Returns:
-            DataFrame with columns: series_id, date, reference_period, value
+            PITDataFrame with columns: series_id, date, reference_period, value
         """
         p = self._provider_or_raise(provider)
         
@@ -158,7 +164,7 @@ class SeriesEngineV2:
         )
         
         if df_events.empty:
-            return pd.DataFrame()
+            return PITDataFrame(pit_date_col="date")
         
         # Standardise types for merge_asof
         df_events["release_date"] = pd.to_datetime(df_events["release_date"]).dt.normalize()
@@ -200,7 +206,7 @@ class SeriesEngineV2:
         
         daily = daily[["series_id", "date", "reference_period", "value"]]
         
-        return daily
+        return PITDataFrame(daily, pit_date_col="date")
 
     def get_growth(
         self,
@@ -211,7 +217,7 @@ class SeriesEngineV2:
         annualise: bool = False,
         first_release_only: bool = True,
         provider: BaseProvider | None = None,
-    ) -> pd.DataFrame:
+    ) -> PITDataFrame:
         """
         Calculate vintage-consistent growth rates using release events.
         
@@ -229,7 +235,7 @@ class SeriesEngineV2:
             provider: Data provider instance
             
         Returns:
-            DataFrame with growth calculations
+            PITDataFrame with growth calculations
         """
         p = self._provider_or_raise(provider)
         requested_start = pd.to_datetime(start_date).normalize()
@@ -245,7 +251,7 @@ class SeriesEngineV2:
         )
         
         if df_all.empty:
-            return pd.DataFrame()
+            return PITDataFrame(pit_date_col="release_date")
         
         # Standardise types
         df_all["release_date"] = pd.to_datetime(df_all["release_date"]).dt.normalize()
@@ -265,7 +271,7 @@ class SeriesEngineV2:
         df_full_history = df_all
         
         if df_events.empty:
-            return pd.DataFrame()
+            return PITDataFrame(pit_date_col="release_date")
         
         # Get frequency metadata
         meta = p.fetch_metadata(series_id)
@@ -320,7 +326,7 @@ class SeriesEngineV2:
             for col in ["release_date", "reference_period"]:
                 result[col] = result[col].dt.strftime("%Y-%m-%d")
         
-        return result
+        return PITDataFrame(result, pit_date_col="release_date")
 
     def get_revisions(
         self,
@@ -328,7 +334,7 @@ class SeriesEngineV2:
         start_date: str,
         as_of_date: str | None = None,
         provider: BaseProvider | None = None,
-    ) -> pd.DataFrame:
+    ) -> PITDataFrame:
         """
         Calculate revision statistics from release events.
         
@@ -348,7 +354,7 @@ class SeriesEngineV2:
             provider: Data provider instance
             
         Returns:
-            DataFrame with revision statistics per reference period
+            PITDataFrame with revision statistics per reference period
         """
         p = self._provider_or_raise(provider)
         requested_start = pd.to_datetime(start_date).normalize()
@@ -372,7 +378,7 @@ class SeriesEngineV2:
             df_events = df_events[pd.to_datetime(df_events["release_date"]) < as_of_dt].copy()
         
         if df_events.empty:
-            return pd.DataFrame()
+            return PITDataFrame(pit_date_col="first_release_date")
         
         # Standardise types
         df_events["release_date"] = pd.to_datetime(df_events["release_date"]).dt.normalize()
@@ -421,13 +427,13 @@ class SeriesEngineV2:
         result = pd.DataFrame(stats)
         
         if result.empty:
-            return result
+            return PITDataFrame(pit_date_col="first_release_date")
         
         # Filter to only reference periods whose first release is >= user's requested start
         result = result[pd.to_datetime(result["first_release_date"]) >= requested_start].copy()
         
         if result.empty:
-            return result
+            return PITDataFrame(pit_date_col="first_release_date")
         
         # Z-score of revision magnitudes
         mags = result["revision_magnitude"]
@@ -440,7 +446,7 @@ class SeriesEngineV2:
         result["first_release_date"] = pd.to_datetime(result["first_release_date"]).dt.strftime("%Y-%m-%d")
         result["last_revision_date"] = pd.to_datetime(result["last_revision_date"]).dt.strftime("%Y-%m-%d")
         
-        return result
+        return PITDataFrame(result, pit_date_col="first_release_date")
 
     def get_stats(
         self,
@@ -450,7 +456,7 @@ class SeriesEngineV2:
         window: int = 12,
         method: str = "growth",
         provider: BaseProvider | None = None,
-    ) -> pd.DataFrame:
+    ) -> PITDataFrame:
         """
         Calculate rolling statistics based on release events.
         
@@ -466,7 +472,7 @@ class SeriesEngineV2:
             provider: Data provider instance
             
         Returns:
-            DataFrame with rolling statistics
+            PITDataFrame with rolling statistics
         """
         p = self._provider_or_raise(provider)
         requested_start = pd.to_datetime(start_date).normalize()
@@ -489,7 +495,7 @@ class SeriesEngineV2:
             target_col = "actual_value"
         
         if df.empty:
-            return pd.DataFrame()
+            return PITDataFrame(pit_date_col="release_date")
         
         # Ensure numeric
         df[target_col] = pd.to_numeric(df[target_col], errors="coerce")
@@ -518,7 +524,7 @@ class SeriesEngineV2:
         df["release_date"] = pd.to_datetime(df["release_date"]).dt.strftime("%Y-%m-%d")
         df["reference_period"] = pd.to_datetime(df["reference_period"]).dt.strftime("%Y-%m-%d")
         
-        return df[cols]
+        return PITDataFrame(df[cols], pit_date_col="release_date")
 
 
 if __name__ == "__main__":
@@ -532,35 +538,36 @@ if __name__ == "__main__":
     start_date = "2024-01-01"
 
     print("=" * 60)
-    print("V2 Series Engine - All methods use get_release_events as backbone")
+    print("V2 Series Engine - All methods return PITDataFrame")
     print("=" * 60)
 
-    print("\n1. get_release_events()")
+    # Test .to_pit_series() on each method
+    print("\n1. get_release_events() -> .to_pit_series()")
     print("-" * 40)
-    df = engine.get_release_events(series_id, start_date, first_release_only=True)
-    print(df.head(10).to_string(index=False))
-    print(f"... ({len(df)} rows)")
+    pit_release = engine.get_release_events(series_id, start_date).to_pit_series()
+    print(pit_release.head(10).to_string(index=False))
+    print(f"... ({len(pit_release)} rows)")
 
-    print("\n2. get_daily_series()")
+    print("\n2. get_daily_series() -> .to_pit_series()")
     print("-" * 40)
-    df_daily = engine.get_daily_series(series_id, start_date)
-    print(df_daily.head(10).to_string(index=False))
-    print(f"... ({len(df_daily)} rows)")
+    pit_daily = engine.get_daily_series(series_id, start_date).to_pit_series(value_col="value")
+    print(pit_daily.head(10).to_string(index=False))
+    print(f"... ({len(pit_daily)} rows)")
 
-    print("\n3. get_growth()")
+    print("\n3. get_growth() -> .to_pit_series()")
     print("-" * 40)
-    df_growth = engine.get_growth(series_id, start_date, method="pct_change", annualise=False)
-    print(df_growth.head(10).to_string(index=False))
-    print(f"... ({len(df_growth)} rows)")
+    pit_growth = engine.get_growth(series_id, start_date).to_pit_series()
+    print(pit_growth.head(10).to_string(index=False))
+    print(f"... ({len(pit_growth)} rows)")
 
-    print("\n4. get_revisions()")
+    print("\n4. get_revisions() -> .to_pit_series() (z_score)")
     print("-" * 40)
-    df_revis = engine.get_revisions(series_id, start_date, "2025-12-31")
-    print(df_revis.head(10).to_string(index=False))
-    print(f"... ({len(df_revis)} rows)")
+    pit_revis = engine.get_revisions(series_id, start_date).to_pit_series(value_col="revision_z_score")
+    print(pit_revis.head(10).to_string(index=False))
+    print(f"... ({len(pit_revis)} rows)")
 
-    print("\n5. get_stats()")
+    print("\n5. get_stats() -> .to_pit_series() (z_score)")
     print("-" * 40)
-    df_stats = engine.get_stats(series_id, start_date, window=12)
-    print(df_stats.head(10).to_string(index=False))
-    print(f"... ({len(df_stats)} rows)")
+    pit_stats = engine.get_stats(series_id, start_date).to_pit_series(value_col="z_score")
+    print(pit_stats.head(10).to_string(index=False))
+    print(f"... ({len(pit_stats)} rows)")
