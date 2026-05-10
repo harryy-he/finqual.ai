@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import timezone
 import sys
 from pathlib import Path
 
@@ -18,12 +18,10 @@ class SeriesEngineV2:
     
     Key improvement over V1:
     - get_daily_series() builds from release events (all revisions) rather than raw vintages
-    - get_growth() uses release events with buffered start_date for prior-period lookups
-      instead of separate fetch_vintages calls
+    - get_growth() uses a single get_release_events() call with buffered start_date,
+      split into current events and full history for prior-period lookups
     - get_revisions() computes revision stats from grouped release events (all revisions)
     - get_stats() uses buffered release events/growth for warmup period
-    - Internal _get_full_history() provides the raw vintage data needed for edge cases
-      (e.g. realtime_end filtering in growth), consistently buffered
     
     The buffering pattern: internally buffer the start_date by 15 years to ensure
     sufficient history for rolling calculations, then filter results back to the
@@ -81,20 +79,19 @@ class SeriesEngineV2:
 
         df = p.fetch_vintages(series_id, start_date).sort_values(["date", "realtime_start"])
 
-        if as_of_date:
-            as_of_dt = pd.to_datetime(as_of_date).normalize()
-            df = df[pd.to_datetime(df["realtime_start"]) < as_of_dt].copy()
-
         # Standardize types
         df["date"] = pd.to_datetime(df["date"]).dt.normalize()
         df["realtime_start"] = pd.to_datetime(df["realtime_start"]).dt.normalize()
+        df["realtime_end"] = pd.to_datetime(df["realtime_end"]).dt.normalize()
         df["value"] = pd.to_numeric(df["value"], errors="coerce")
 
-        # Ensure realtime_end exists and is standardised
-        if "realtime_end" in df.columns:
-            df["realtime_end"] = pd.to_datetime(df["realtime_end"]).dt.normalize()
-        else:
-            df["realtime_end"] = pd.Timestamp.max.normalize()
+        # Point-in-time filtering: as_of_date determines which vintages were current
+        if as_of_date:
+            as_of_dt = pd.to_datetime(as_of_date).normalize()
+            df = df[
+                (pd.to_datetime(df["realtime_start"]) < as_of_dt)
+                & (pd.to_datetime(df["realtime_end"]) >= as_of_dt)
+            ].copy()
 
         # Getting revision numbers
         df["revision_number"] = df.groupby("date").cumcount() + 1
@@ -118,44 +115,7 @@ class SeriesEngineV2:
         actual_label = labels.get(series_id, series_id)
         df_event["series_id"] = actual_label
 
-        # Preserve realtime_end for internal use by other methods,
-        # but standard output only includes the standard columns.
-        output_cols = ["series_id", "release_date", "reference_period", "actual_value", "revision_number"]
-        if "realtime_end" in df_event.columns:
-            output_cols.append("realtime_end")
-
-        return df_event[output_cols]
-
-    def _fetch_release_history(
-        self,
-        series_id: str,
-        start_date: str,
-        as_of_date: str | None = None,
-        provider: BaseProvider | None = None,
-    ) -> pd.DataFrame:
-        """
-        Fetch the full release event history (all revisions) with a buffered start_date.
-        
-        This provides the raw vintage data needed internally by methods that require
-        full history (e.g., growth prior-period lookups, revision analysis).
-        
-        Returns:
-            DataFrame with all release events (first_release_only=False), unfiltered
-            by start_date, but with realtime_end preserved for point-in-time lookups.
-        """
-        p = self._provider_or_raise(provider)
-        buffered_start = self._buffered_start(start_date)
-        
-        # Fetch all revisions (first_release_only=False) with buffered start
-        df_all = self.get_release_events(
-            series_id=series_id,
-            start_date=buffered_start,
-            as_of_date=as_of_date,
-            first_release_only=False,
-            provider=p,
-        )
-        
-        return df_all
+        return df_event[["series_id", "release_date", "reference_period", "actual_value", "revision_number"]]
 
     def get_daily_series(
         self,
@@ -184,10 +144,12 @@ class SeriesEngineV2:
         p = self._provider_or_raise(provider)
         
         # Get all release events (all revisions) with buffered history
-        df_events = self._fetch_release_history(
+        buffered_start = self._buffered_start(start_date)
+        df_events = self.get_release_events(
             series_id=series_id,
-            start_date=start_date,
+            start_date=buffered_start,
             as_of_date=as_of_date,
+            first_release_only=False,
             provider=p,
         )
         
@@ -249,8 +211,9 @@ class SeriesEngineV2:
         """
         Calculate vintage-consistent growth rates using release events.
         
-        V2 change: uses get_release_events() with buffered start_date for both the
-        current events and prior-period lookups, rather than separate fetch_vintages calls.
+        V2 change: single get_release_events() call with buffered start_date,
+        then split into current events and full history for prior-period lookups.
+        This avoids a second API call.
         
         Parameters:
             series_id: The data series identifier
@@ -265,37 +228,44 @@ class SeriesEngineV2:
             DataFrame with growth calculations
         """
         p = self._provider_or_raise(provider)
+        requested_start = pd.to_datetime(start_date).normalize()
         
-        # Get release events for the requested period
-        df_events = self.get_release_events(
-            series_id, start_date, as_of_date, first_release_only, provider=p
+        # Single call: fetch all revisions with buffered start for prior-period lookups
+        buffered_start = self._buffered_start(start_date)
+        df_all = self.get_release_events(
+            series_id=series_id,
+            start_date=buffered_start,
+            as_of_date=as_of_date,
+            first_release_only=False,  # We need all revisions for point-in-time lookups
+            provider=p,
         )
+        
+        if df_all.empty:
+            return pd.DataFrame()
+        
+        # Standardise types
+        df_all["release_date"] = pd.to_datetime(df_all["release_date"]).dt.normalize()
+        df_all["reference_period"] = pd.to_datetime(df_all["reference_period"]).dt.normalize()
+        df_all["actual_value"] = pd.to_numeric(df_all["actual_value"], errors="coerce")
+        
+        # Split: current events (user's requested range, filtered by first_release_only)
+        if first_release_only:
+            df_events = df_all[
+                (df_all["release_date"] >= requested_start)
+                & (df_all["revision_number"] == 1)
+            ].copy()
+        else:
+            df_events = df_all[df_all["release_date"] >= requested_start].copy()
+        
+        # The full history for prior-period lookups is the entire buffered dataset
+        df_full_history = df_all
         
         if df_events.empty:
             return pd.DataFrame()
         
-        # Get full release history (all revisions) with buffered start for prior-period lookups
-        df_full_history = self._fetch_release_history(
-            series_id=series_id,
-            start_date=start_date,
-            as_of_date=as_of_date,
-            provider=p,
-        )
-        
         # Get frequency metadata
         meta = p.fetch_metadata(series_id)
         offset = pd.DateOffset(years=1) if method == "yoy" else meta["offset"]
-        
-        # Standardise types for the full history
-        df_full_history["release_date"] = pd.to_datetime(df_full_history["release_date"]).dt.normalize()
-        df_full_history["reference_period"] = pd.to_datetime(df_full_history["reference_period"]).dt.normalize()
-        df_full_history["actual_value"] = pd.to_numeric(df_full_history["actual_value"], errors="coerce")
-        df_full_history["realtime_end"] = pd.to_datetime(df_full_history["realtime_end"]).dt.normalize()
-        
-        # Standardise event types
-        df_events["release_date"] = pd.to_datetime(df_events["release_date"]).dt.normalize()
-        df_events["reference_period"] = pd.to_datetime(df_events["reference_period"]).dt.normalize()
-        df_events["actual_value"] = pd.to_numeric(df_events["actual_value"], errors="coerce")
         
         rows = []
         for _, event in df_events.iterrows():
@@ -304,11 +274,12 @@ class SeriesEngineV2:
             prior_ref = curr_ref - offset
             
             # Find the prior value as of this release date using the full history
-            # The prior value must have been known by this release date
+            # The prior value must have been known by this release date.
+            # When as_of_date is provided, get_release_events already filtered on
+            # realtime_end, so we only need to check release_date <= rel_date.
             mask = (
                 (df_full_history["reference_period"] == prior_ref)
                 & (df_full_history["release_date"] <= rel_date)
-                & (df_full_history["realtime_end"] >= rel_date)
             )
             
             prior_candidates = df_full_history[mask]
@@ -358,26 +329,43 @@ class SeriesEngineV2:
         Calculate revision statistics from release events.
         
         V2 change: uses get_release_events() (all revisions) as the data source
-        instead of fetching raw vintages directly.
+        instead of fetching raw vintages directly. Uses a buffered start_date
+        so all revisions for each reference period are captured, then filters
+        the result to only include periods whose first release is on or after
+        the user's requested start_date.
         
         Parameters:
             series_id: The data series identifier
             start_date: Start date for analysis
-            as_of_date: Optional as-of date to freeze the vintage universe
+            as_of_date: Optional as-of date to freeze the vintage universe.
+                Unlike get_release_events(), here as_of_date only filters
+                realtime_start < as_of_date (vintages that existed as of that date),
+                without the realtime_end >= as_of_date constraint.
             provider: Data provider instance
             
         Returns:
             DataFrame with revision statistics per reference period
         """
         p = self._provider_or_raise(provider)
+        requested_start = pd.to_datetime(start_date).normalize()
         
-        # Get all release events (all revisions) with buffered start
-        df_events = self._fetch_release_history(
+        # Get all release events (all revisions) with buffered start so we
+        # capture ALL revisions for each reference period, including those
+        # released before the user's requested start_date.
+        buffered_start = self._buffered_start(start_date)
+        df_events = self.get_release_events(
             series_id=series_id,
-            start_date=start_date,
-            as_of_date=as_of_date,
+            start_date=buffered_start,
+            first_release_only=False,
             provider=p,
         )
+        
+        # As-of filtering: only realtime_start < as_of_date, not realtime_end >= as_of_date,
+        # because we want all historical vintages that existed as of that date,
+        # not just those still current (which is what get_release_events does).
+        if as_of_date:
+            as_of_dt = pd.to_datetime(as_of_date).normalize()
+            df_events = df_events[pd.to_datetime(df_events["release_date"]) < as_of_dt].copy()
         
         if df_events.empty:
             return pd.DataFrame()
@@ -386,13 +374,6 @@ class SeriesEngineV2:
         df_events["release_date"] = pd.to_datetime(df_events["release_date"]).dt.normalize()
         df_events["reference_period"] = pd.to_datetime(df_events["reference_period"]).dt.normalize()
         df_events["actual_value"] = pd.to_numeric(df_events["actual_value"], errors="coerce")
-        
-        # Filter to user's requested start_date
-        requested_start = pd.to_datetime(start_date).normalize()
-        df_events = df_events[df_events["release_date"] >= requested_start].copy()
-        
-        if df_events.empty:
-            return pd.DataFrame()
         
         # Calculate stats per reference period
         stats = []
@@ -435,17 +416,25 @@ class SeriesEngineV2:
         
         result = pd.DataFrame(stats)
         
-        if not result.empty:
-            # Z-score of revision magnitudes
-            mags = result["revision_magnitude"]
-            mag_mean = mags.mean()
-            mag_std = mags.std()
-            result["revision_z_score"] = (mags - mag_mean) / mag_std if mag_std != 0 else 0.0
-            
-            # Format dates
-            result["reference_period"] = pd.to_datetime(result["reference_period"]).dt.strftime("%Y-%m-%d")
-            result["first_release_date"] = pd.to_datetime(result["first_release_date"]).dt.strftime("%Y-%m-%d")
-            result["last_revision_date"] = pd.to_datetime(result["last_revision_date"]).dt.strftime("%Y-%m-%d")
+        if result.empty:
+            return result
+        
+        # Filter to only reference periods whose first release is >= user's requested start
+        result = result[pd.to_datetime(result["first_release_date"]) >= requested_start].copy()
+        
+        if result.empty:
+            return result
+        
+        # Z-score of revision magnitudes
+        mags = result["revision_magnitude"]
+        mag_mean = mags.mean()
+        mag_std = mags.std()
+        result["revision_z_score"] = (mags - mag_mean) / mag_std if mag_std != 0 else 0.0
+        
+        # Format dates
+        result["reference_period"] = pd.to_datetime(result["reference_period"]).dt.strftime("%Y-%m-%d")
+        result["first_release_date"] = pd.to_datetime(result["first_release_date"]).dt.strftime("%Y-%m-%d")
+        result["last_revision_date"] = pd.to_datetime(result["last_revision_date"]).dt.strftime("%Y-%m-%d")
         
         return result
 
