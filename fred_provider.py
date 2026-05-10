@@ -14,8 +14,6 @@ class FredProvider(BaseProvider):
         self.api_key = api_key
         self.headers = {"Accept": "application/json", "User-Agent": "python-client/1.0"}
 
-    @sleep_and_retry
-    @limits(calls=2, period=1)
     def get_series(
         self,
         series_id,
@@ -68,7 +66,14 @@ class FredProvider(BaseProvider):
             timeout=10,
         )
         response.raise_for_status()
-        return pd.DataFrame(response.json()["observations"])
+        data = response.json()
+        
+        # Handle empty response
+        observations = data.get("observations", [])
+        if not observations:
+            return pd.DataFrame(columns=["date", "realtime_start", "realtime_end", "value"])
+        
+        return pd.DataFrame(observations)
 
     @sleep_and_retry
     @limits(calls=2, period=1)

@@ -102,38 +102,6 @@ class TimeSeriesEngine:
 
         return df_event
 
-        # # --- Iterating through user provided forecast IDs
-        # rows = []
-        #
-        # for f_id in forecast_ids:
-        #     f_hist = p.fetch_vintages(f_id, start_date)
-        #     f_label = labels.get(f_id, f_id)
-        #
-        #     for _, actual in df_event.iterrows():
-        #         # Note the match inequality of one day before the release date so we ensure that it exists before the release date
-        #         f_match = f_hist[(f_hist["date"] == actual["reference_period"]) & (f_hist["realtime_start"] < actual["release_date"])]
-        #         latest_f = f_match.sort_values("realtime_start", ascending=False).iloc[0]["value"] if not f_match.empty else None
-        #         rows.append(
-        #             {"series_id": actual_label,
-        #              "release_date": actual["release_date"],
-        #              "reference_period": actual["reference_period"],
-        #              "revision_number": actual["revision_number"],
-        #              "value": actual["actual_value"],
-        #              "forecast_source": f_label,
-        #              "forecast_value": latest_f,
-        #              "surprise": actual["actual_value"] - latest_f if latest_f is not None else None,
-        #             }
-        #         )
-        #
-        # # Sorting the dataframe by release date and then by the forecast source
-        # result = pd.DataFrame(rows).sort_values(by=["release_date", "forecast_source"], ascending=[True, True])
-        #
-        # # Formatting columns nicely
-        # result["release_date"] = result["release_date"].dt.strftime("%Y-%m-%d")
-        # result["reference_period"] = result["reference_period"].dt.strftime("%Y-%m-%d")
-        #
-        # return result
-
     def get_bulk_daily_series(
         self,
         series_ids: str | list[str],

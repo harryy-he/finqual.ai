@@ -1,5 +1,7 @@
+from __future__ import annotations
 from abc import ABC, abstractmethod
 import pandas as pd
+
 
 class BaseProvider(ABC):
     """
@@ -26,7 +28,7 @@ class BaseProvider(ABC):
                   became invalid (default to pd.Timestamp.max if currently live).
                 - 'value' (float64): The actual numeric observation.
         """
-        pass
+        ...
 
     @abstractmethod
     def fetch_metadata(self, series_id: str) -> dict:
@@ -44,4 +46,4 @@ class BaseProvider(ABC):
                   (e.g., pd.DateOffset(months=3) for quarterly).
                 - 'periods_per_year' (int): Annualization factor (e.g., 4 for quarterly).
         """
-        pass
+        ...
