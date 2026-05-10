@@ -6,7 +6,7 @@ import pandas as pd
 import requests
 from ratelimit import limits, sleep_and_retry
 
-from base_provider import BaseProvider
+from providers.base_provider import BaseProvider
 
 
 class FredProvider(BaseProvider):

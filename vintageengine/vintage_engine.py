@@ -1,18 +1,19 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import pandas as pd
 from typing import Dict
 
-from fred_provider import FredProvider
-from edgar_provider import EdgarProvider
-from timeseries_engine import TimeSeriesEngine
-from base_provider import BaseProvider
+from providers.fred_provider import FredProvider
+from providers.edgar_provider import EdgarProvider
+from seriesengine.series_engine import SeriesEngine
+from providers.base_provider import BaseProvider
 
 
-class DataClient:
+class PanelEngine:
     def __init__(self, fred_api_key: str | None = None):
         # Initialize the Engine
-        self.engine = TimeSeriesEngine()
+        self.engine = SeriesEngine()
 
         # Initialize providers dict (empty, user adds what they need)
         self._providers: Dict[str, BaseProvider] = {}
@@ -36,15 +37,49 @@ class DataClient:
 
     def get_provider(self, key: str) -> BaseProvider:
         """Get a registered provider instance by key."""
-        return self._resolve_provider(key)
+        return self.resolve_provider(key)
 
-    def _resolve_provider(self, provider_key: str) -> BaseProvider:
-        """Internal helper to map string keys to provider instances."""
+    def resolve_provider(self, provider_key: str) -> BaseProvider:
+        """Map string key to provider instance."""
         provider = self._providers.get(provider_key.lower())
         if not provider:
             raise ValueError(f"Provider '{provider_key}' not recognized. "
                              f"Available: {list(self._providers.keys())}")
         return provider
+    
+    # Keep private alias for backward compatibility
+    _resolve_provider = resolve_provider
+
+    def get_release_history(
+        self,
+        series_id: str,
+        start_date: str,
+        provider: str = "fred",
+        first_release_only: bool = True,
+        labels: dict | None = None,
+    ) -> pd.DataFrame:
+        """
+        Get release events (when data was released) for a series.
+        Delegates to SeriesEngine.get_release_events().
+        
+        Parameters:
+            series_id: The data series identifier
+            start_date: Start date for filtering events
+            provider: Provider key string ('fred', 'sec', etc.)
+            first_release_only: If True, only return first releases (not revisions)
+            labels: Optional label overrides
+            
+        Returns:
+            DataFrame with columns: series_id, release_date, reference_period, actual_value, revision_number
+        """
+        p = self._resolve_provider(provider)
+        return self.engine.get_release_events(
+            series_id=series_id,
+            start_date=start_date,
+            first_release_only=first_release_only,
+            labels=labels,
+            provider=p
+        )
 
     def get_growth_metrics(
         self,
@@ -59,7 +94,7 @@ class DataClient:
     ) -> pd.DataFrame:
         """
         Calculates vintage-consistent growth rates by resolving the provider
-        string and orchestrating the TimeSeriesEngine.
+        string and orchestrating the SeriesEngine.
         
         Parameters:
             series_id: The data series identifier
@@ -150,21 +185,75 @@ class DataClient:
 
         return result
 
+    def to_daily_pit(self, df: pd.DataFrame, start_date: str | None = None) -> pd.DataFrame:
+        """
+        Expands an event-based DataFrame into a continuous daily timeline.
+        Designed to be used directly or via .pipe()
+        
+        Parameters:
+            df: DataFrame with 'release_date' column
+            start_date: Optional start date, infers from data if not provided
+            
+        Returns:
+            DataFrame with daily timeline and latest values as of each date
+        """
+        if df.empty:
+            return df
+
+        # 1. Setup Timeline boundaries (both UTC timezone)
+        if start_date:
+            start_dt = pd.to_datetime(start_date).tz_localize(timezone.utc).normalize()
+        else:
+            start_dt = pd.to_datetime(df['release_date']).min().tz_localize(timezone.utc).normalize()
+        
+        end_dt = pd.to_datetime(datetime.now(timezone.utc)).normalize()
+        
+        timeline = pd.DataFrame({'date': pd.date_range(start=start_dt, end=end_dt, freq='D')})
+
+        # 2. Prepare event data (ensure sorted for merge_asof)
+        events = df.copy()
+        # Convert release_date column to datetime
+        release_col = events['release_date']
+        if isinstance(release_col, str):
+            release_col = pd.to_datetime(release_col)
+        
+        # Check if already tz-aware
+        if release_col.dt.tz is not None:
+            # Already has timezone - convert to UTC
+            events['release_date'] = release_col.dt.tz_convert(timezone.utc).dt.normalize()
+        else:
+            # Naive - localize to UTC
+            events['release_date'] = release_col.dt.tz_localize(timezone.utc).dt.normalize()
+        
+        events = events.sort_values('release_date')
+
+        # 3. Vectorized Point-in-Time Join
+        daily_df = pd.merge_asof(
+            timeline,
+            events,
+            left_on='date',
+            right_on='release_date',
+            direction='backward'
+        )
+
+        # Formatting
+        daily_df['date'] = daily_df['date'].dt.strftime('%Y-%m-%d')
+        if 'release_date' in daily_df.columns:
+            daily_df['release_date'] = daily_df['release_date'].dt.strftime('%Y-%m-%d')
+
+        return daily_df
+
 
 if __name__ == "__main__":
     fred_key = "79bd13604bbe0db51d65ce6dfdca87fb"
-    edgar_user_agent = "Your Name (your@email.com)"
-    # Initialize the client with necessary credentials
-    client = DataClient(fred_api_key=fred_key)
+    # Initialize the panel engine with necessary credentials
+    engine = PanelEngine(fred_api_key=fred_key)
 
     # 1. Direct Provider Access (for raw metadata)
-    # We still allow direct access to the provider instance for low-level calls
-    df_gdp_meta = client._resolve_provider("fred").get_series_metadata(series_id="A191RL1Q225SBEA")
-    df_gdp_releases = client._resolve_provider("fred").get_release_events(series_id="A191RL1Q225SBEA")
+    df_gdp_meta = engine.resolve_provider("fred").fetch_metadata(series_id="A191RL1Q225SBEA")
 
     # 2. Testing Release Events (Long Format with Forecasts)
-    # Note: provider is passed as a string "fred", not the object client.fred
-    df_gdp_surprise = client.get_growth_metrics(
+    df_gdp_surprise = engine.get_growth_metrics(
         series_id="A191RL1Q225SBEA",
         provider="fred",
         start_date="2025-01-01",
@@ -177,16 +266,13 @@ if __name__ == "__main__":
     )
 
     # 3. Testing Vintage-Consistent Growth Metrics
-    # This uses the new statistical logic to calculate YoY/MoM without revision bias
-    df_gdp_growth = client.get_growth_metrics(
+    df_gdp_growth = engine.get_growth_metrics(
         provider="fred",
         series_id="A191RL1Q225SBEA",
         start_date="2025-01-01",
-        method="pct_change",  # GDP is usually pct_change or annualized
-        annualise=True,
+        method="pct_change",
+        annualise=False,
         labels={"A191RL1Q225SBEA": "GDP"}
     )
 
-    # 4. Testing Bulk Daily Indexing (Long Format)
-    # Returns a stacked dataframe of Point-in-Time values
-
+    df = df_gdp_growth.pipe(engine.to_daily_pit)

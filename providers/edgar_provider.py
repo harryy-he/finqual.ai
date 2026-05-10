@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 import pandas as pd
 import requests
 
-from base_provider import BaseProvider
+from providers.base_provider import BaseProvider
 
 
 class EdgarProvider(BaseProvider):
