@@ -115,6 +115,10 @@ class SeriesEngineV2:
         actual_label = labels.get(series_id, series_id)
         df_event["series_id"] = actual_label
 
+        # Format dates as strings
+        df_event["release_date"] = df_event["release_date"].dt.strftime("%Y-%m-%d")
+        df_event["reference_period"] = pd.to_datetime(df_event["reference_period"]).dt.strftime("%Y-%m-%d")
+
         return df_event[["series_id", "release_date", "reference_period", "actual_value", "revision_number"]]
 
     def get_daily_series(
@@ -533,7 +537,7 @@ if __name__ == "__main__":
 
     print("\n1. get_release_events()")
     print("-" * 40)
-    df = engine.get_release_events(series_id, start_date, first_release_only=False)
+    df = engine.get_release_events(series_id, start_date, first_release_only=True)
     print(df.head(10).to_string(index=False))
     print(f"... ({len(df)} rows)")
 
