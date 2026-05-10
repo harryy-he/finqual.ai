@@ -82,10 +82,14 @@ class EdgarClient:
 
         return match.iloc[0].to_dict() if not match.empty else None
 
-    def get_submissions(self) -> pd.DataFrame:
+    def get_submissions(self, clean: bool = False) -> pd.DataFrame:
         """
         Retrieves the complete submission history for the entity by traversing
         the primary submission file and all archived historical files.
+        
+        Parameters:
+            clean (bool): If True, applies standard date cleaning and returns clean data.
+                         If False, returns raw data for specialized processing.
         """
         cik = str(self.identity['cik']).zfill(10)
         base_url = "https://data.sec.gov/submissions/"
@@ -102,7 +106,6 @@ class EdgarClient:
             all_filings_list.append(pd.DataFrame(recent_data))
 
         # 2. Check for archived files in the 'files' key
-        # Format: [{"name": "CIK0000007084-submissions-001.json", ...}, ...]
         archived_files = data.get('filings', {}).get('files', [])
 
         for file_info in archived_files:
@@ -117,8 +120,6 @@ class EdgarClient:
                 archive_res.raise_for_status()
                 archive_data = archive_res.json()
 
-                # Archived files have the columns/values directly at the top level
-                # or nested. Usually, they mirror the 'recent' structure.
                 if archive_data:
                     all_filings_list.append(pd.DataFrame(archive_data))
             except Exception as e:
@@ -136,10 +137,26 @@ class EdgarClient:
             if col in df.columns:
                 df[col] = pd.to_datetime(df[col], errors='coerce')
 
-        # Sort by newest first and drop any duplicates that might overlap
-        # between the primary and archive files
+        # Sort by newest first and drop any duplicates
         df = df.sort_values('filingDate', ascending=False).drop_duplicates(subset=['accessionNumber'])
 
+        # 5. Apply cleaning if requested
+        if clean:
+            df = self._clean_filings(df)
+
+        return df
+
+    def _clean_filings(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Apply standard cleaning to submissions DataFrame."""
+        if df.empty:
+            return df
+        
+        df = df.copy()
+        date_cols = ['filingDate', 'reportDate', 'acceptanceDateTime']
+        for col in date_cols:
+            if col in df.columns:
+                df[col] = pd.to_datetime(df[col]).dt.strftime('%Y-%m-%d')
+        
         return df
 
     def get_facts(self) -> pd.DataFrame:
