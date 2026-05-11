@@ -10,7 +10,6 @@ import pandas as pd
 from edgar.client.edgarclient import EdgarClient
 from edgar.fundamentals.nodes.node_tree import NodeTree
 from edgar.fundamentals.nodes.node import Node
-from importlib.resources import files
 import ijson
 
 
@@ -74,19 +73,20 @@ class EdgarDataset:
                 return t
         return "us-gaap"
 
+    @staticmethod
+    def _data_dir() -> Path:
+        """Return the path to the fundamentals/data directory."""
+        return Path(__file__).parent.parent / "fundamentals" / "data"
+
     def _load_trees(self) -> dict[str, list[Node]]:
         """
-        Load taxonomy trees from the packaged JSON file for this company's taxonomy.
+        Load taxonomy trees from the fundamentals/data/ JSON file for this company's taxonomy.
 
-        Returns a dict like: {"income_statement": [Node, ...], "balance_sheet": [Node, ...]}
+        Returns a dict mapping tree descriptions (e.g. "124000 - Statement - Statement of Income")
+        to lists of root Node objects.
         """
         file_name = self._TREE_FILES.get(self.taxonomy, "gaap_trees.json")
-        try:
-            # Try using the finqual.data package (used by fundamentals/core.py)
-            pkg_path = files("finqual.data") / file_name
-        except (ModuleNotFoundError, TypeError):
-            # Fallback: resolve relative to fundamentals/data/
-            pkg_path = Path(__file__).parent.parent / "fundamentals" / "data" / file_name
+        pkg_path = self._data_dir() / file_name
 
         trees_dict: dict[str, list[Node]] = {}
 
@@ -102,13 +102,10 @@ class EdgarDataset:
 
     def _load_labels(self) -> pd.DataFrame | None:
         """
-        Load label mappings from the packaged Parquet file for this company's taxonomy.
+        Load label mappings from the fundamentals/data/ Parquet file for this company's taxonomy.
         """
         file_name = self._LABEL_FILES.get(self.taxonomy, "gaap_labels.parquet")
-        try:
-            pkg_path = files("finqual.data") / file_name
-        except (ModuleNotFoundError, TypeError):
-            pkg_path = Path(__file__).parent.parent / "fundamentals" / "data" / file_name
+        pkg_path = self._data_dir() / file_name
 
         try:
             import polars as pl
@@ -119,14 +116,14 @@ class EdgarDataset:
                 if "count" in df.columns:
                     df = df.filter(pl.col("count") > 1)
             return df.to_pandas()
-        except (FileNotFoundError, ModuleNotFoundError, ImportError, Exception):
+        except (FileNotFoundError, ImportError, Exception):
             return None
 
     def get_filings(self) -> pd.DataFrame:
         """
         Get cleaned submission history with formatted dates.
         """
-        return self._df_filings
+        return self.client._clean_filings(self._df_filings)
 
     def get_facts(self) -> pd.DataFrame:
         """
@@ -230,13 +227,6 @@ class EdgarDataset:
                 df_result[col] = pd.to_datetime(df_result[col]).dt.strftime('%Y-%m-%d')
 
         df_result = df_result.sort_values(['filed', 'line_item'], ascending=[False, True]).reset_index(drop=True)
-
-        # 5. Cleaning dates into YYYY-MM-DD format
-        date_cols = ['date', 'realtime_start', 'realtime_end']
-
-        for col in date_cols:
-            if col in df_result.columns:
-                df_result[col] = pd.to_datetime(df_result[col]).dt.strftime('%Y-%m-%d')
 
         return df_result
 
@@ -345,16 +335,13 @@ class EdgarDataset:
 
         # Filter to ensure realtime_start < realtime_end
         df_item = df_item[df_item['realtime_start'] < df_item['realtime_end']]
-        df_item = df_item[['date', 'realtime_start', 'realtime_end', 'value']].reset_index(drop=True)
 
-        # 5. Cleaning dates into YYYY-MM-DD format
-        date_cols = ['date', 'realtime_start', 'realtime_end']
-
-        for col in date_cols:
+        # Format dates as strings
+        for col in ['date', 'realtime_start', 'realtime_end']:
             if col in df_item.columns:
                 df_item[col] = pd.to_datetime(df_item[col]).dt.strftime('%Y-%m-%d')
 
-        return df_item
+        return df_item[['date', 'realtime_start', 'realtime_end', 'value']].reset_index(drop=True)
 
     def get_facts_by_node_tree(self) -> pd.DataFrame:
         """
