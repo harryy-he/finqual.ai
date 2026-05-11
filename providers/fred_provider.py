@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -28,7 +29,7 @@ class FredProvider(BaseProvider):
         as_of_date=None,
         return_full_history=False,
     ):
-        today = datetime.now(timezone.utc).date().isoformat()
+        today = datetime.now(ZoneInfo("America/Chicago")).date().isoformat()
         as_of_date = as_of_date or today
         if as_of_date > today:
             raise ValueError(f"as_of_date is in future, please adjust so as_of_date is before or equal to {today}")
