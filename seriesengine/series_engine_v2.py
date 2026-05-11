@@ -123,7 +123,7 @@ class SeriesEngineV2:
         df_event["reference_period"] = pd.to_datetime(df_event["reference_period"]).dt.strftime("%Y-%m-%d")
 
         return PITDataFrame(
-            df_event[["series_id", "release_date", "reference_period", "actual_value", "revision_number"]],
+            df_event[["series_id", "release_date", "reference_period", "actual_value", "revision_number"]].reset_index(drop=True),
             pit_date_col="release_date",
         )
 
@@ -204,7 +204,7 @@ class SeriesEngineV2:
         daily["date"] = daily["date"].dt.strftime("%Y-%m-%d")
         daily["reference_period"] = pd.to_datetime(daily["reference_period"]).dt.strftime("%Y-%m-%d")
         
-        daily = daily[["series_id", "date", "reference_period", "value"]]
+        daily = daily[["series_id", "date", "reference_period", "value"]].reset_index(drop=True)
         
         return PITDataFrame(daily, pit_date_col="date")
 
@@ -445,6 +445,8 @@ class SeriesEngineV2:
         result["reference_period"] = pd.to_datetime(result["reference_period"]).dt.strftime("%Y-%m-%d")
         result["first_release_date"] = pd.to_datetime(result["first_release_date"]).dt.strftime("%Y-%m-%d")
         result["last_revision_date"] = pd.to_datetime(result["last_revision_date"]).dt.strftime("%Y-%m-%d")
+
+        result = result.reset_index(drop=True)
         
         return PITDataFrame(result, pit_date_col="first_release_date")
 
@@ -524,7 +526,7 @@ class SeriesEngineV2:
         df["release_date"] = pd.to_datetime(df["release_date"]).dt.strftime("%Y-%m-%d")
         df["reference_period"] = pd.to_datetime(df["reference_period"]).dt.strftime("%Y-%m-%d")
         
-        return PITDataFrame(df[cols], pit_date_col="release_date")
+        return PITDataFrame(df[cols].reset_index(drop=True), pit_date_col="release_date")
 
 
 if __name__ == "__main__":
@@ -544,30 +546,35 @@ if __name__ == "__main__":
     # Test .to_pit_series() on each method
     print("\n1. get_release_events() -> .to_pit_series()")
     print("-" * 40)
+    df_release = engine.get_release_events(series_id, start_date)
     pit_release = engine.get_release_events(series_id, start_date).to_pit_series()
     print(pit_release.head(10).to_string(index=False))
     print(f"... ({len(pit_release)} rows)")
 
     print("\n2. get_daily_series() -> .to_pit_series()")
     print("-" * 40)
+    df_daily = engine.get_daily_series(series_id, start_date)
     pit_daily = engine.get_daily_series(series_id, start_date).to_pit_series(value_col="value")
     print(pit_daily.head(10).to_string(index=False))
     print(f"... ({len(pit_daily)} rows)")
 
     print("\n3. get_growth() -> .to_pit_series()")
     print("-" * 40)
+    df_growth = engine.get_growth(series_id, start_date)
     pit_growth = engine.get_growth(series_id, start_date).to_pit_series()
     print(pit_growth.head(10).to_string(index=False))
     print(f"... ({len(pit_growth)} rows)")
 
     print("\n4. get_revisions() -> .to_pit_series() (z_score)")
     print("-" * 40)
+    df_revis = engine.get_revisions(series_id, start_date)
     pit_revis = engine.get_revisions(series_id, start_date).to_pit_series(value_col="revision_z_score")
     print(pit_revis.head(10).to_string(index=False))
     print(f"... ({len(pit_revis)} rows)")
 
     print("\n5. get_stats() -> .to_pit_series() (z_score)")
     print("-" * 40)
+    df_stats = engine.get_stats(series_id, start_date).to_pit_series(value_col="z_score")
     pit_stats = engine.get_stats(series_id, start_date).to_pit_series(value_col="z_score")
     print(pit_stats.head(10).to_string(index=False))
     print(f"... ({len(pit_stats)} rows)")
