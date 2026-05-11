@@ -58,6 +58,9 @@ class EdgarClient:
         return result
 
     def _search_ticker_txt(self, identifier: str):
+        """
+        Returns the ticker/CIK using the primary SEC database (includes delisted companies)
+        """
         url = "https://www.sec.gov/include/ticker.txt"
         response = requests.get(url, headers=self.headers)
 
@@ -69,6 +72,9 @@ class EdgarClient:
         return match.iloc[0].to_dict() if not match.empty else None
 
     def _search_company_exchange_json(self, identifier: str):
+        """
+        Returns the ticker/CIK using the secondary SEC database (only actively listed companies)
+        """
         url = "https://www.sec.gov/files/company_tickers_exchange.json"
         response = requests.get(url, headers=self.headers)
         data = response.json()
@@ -82,7 +88,7 @@ class EdgarClient:
 
         return match.iloc[0].to_dict() if not match.empty else None
 
-    def get_submissions(self, clean: bool = False) -> pd.DataFrame:
+    def get_submissions(self) -> pd.DataFrame:
         """
         Retrieves the complete submission history for the entity by traversing
         the primary submission file and all archived historical files.
@@ -140,23 +146,13 @@ class EdgarClient:
         # Sort by newest first and drop any duplicates
         df = df.sort_values('filingDate', ascending=False).drop_duplicates(subset=['accessionNumber'])
 
-        # 5. Apply cleaning if requested
-        if clean:
-            df = self._clean_filings(df)
-
-        return df
-
-    def _clean_filings(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Apply standard cleaning to submissions DataFrame."""
-        if df.empty:
-            return df
-        
-        df = df.copy()
+        # 5. Cleaning dates into YYYY-MM-DD format
         date_cols = ['filingDate', 'reportDate', 'acceptanceDateTime']
+
         for col in date_cols:
             if col in df.columns:
                 df[col] = pd.to_datetime(df[col]).dt.strftime('%Y-%m-%d')
-        
+
         return df
 
     def get_facts(self) -> pd.DataFrame:
