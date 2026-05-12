@@ -1,10 +1,6 @@
-import sys
-from pathlib import Path
+from __future__ import annotations
 
-# Add project root to path for imports
-_project_root = Path(__file__).parent.parent.parent
-if str(_project_root) not in sys.path:
-    sys.path.insert(0, str(_project_root))
+from pathlib import Path
 
 import pandas as pd
 from edgar.client.edgarclient import EdgarClient
@@ -15,16 +11,15 @@ import ijson
 
 class EdgarDataset:
     """
-    Interface for interacting with SEC EDGAR endpoints and standardized financial data.
+    Pipeline-based interface for SEC EDGAR financial data.
 
-    Refactored to retrieve individual line items per filing period using
-    nodetree-based taxonomy mapping, feeding into the SeriesEngineV2 pattern.
+    Processing pipeline (in order):
+      1. apply_concept_mapping(df)    - map XBRL concepts to canonical metric names
+      2. apply_calculations(df)       - derive missing line items via calculation tree
+      3. normalise_periods(df)        - resolve to one row per period per metric per filing
+      4. get_standardised_facts(df)   - orchestrates steps 1-3
 
-    Key changes from previous version:
-    - Groups raw facts PER FILING (by accn/filed) instead of flat enrichment
-    - Applies nodetree logic per filing to extract standard line items
-    - Handles different taxonomies (US-GAAP, IFRS) via packed tree/label files
-    - Returns vintage-style data per line item for SeriesEngineV2 compatibility
+    Outputs feed into get_line_item_series() for SeriesEngineV2 compatibility.
     """
 
     _TREE_FILES = {
@@ -34,13 +29,11 @@ class EdgarDataset:
 
     _LABEL_FILES = {
         "us-gaap": "gaap_labels.parquet",
-        "ifrs-full": "gaap_labels.parquet",  # no ifrs_labels.parquet exists; fallback
+        "ifrs-full": "gaap_labels.parquet",  # fallback for IFRS
     }
 
     def __init__(self, identifier: str):
         """
-        Initialize SEC dataset wrapper.
-
         Parameters
         ----------
         identifier : str or int
@@ -48,420 +41,476 @@ class EdgarDataset:
         """
         self.client = EdgarClient(identifier)
         self.cik = self.client.identity['cik']
-
-        # Cache raw data at initialization for efficiency
-        self._df_filings = self.client.get_submissions()
-        self._df_facts = self.client.get_facts()
-
-        # --- Nodetree setup: determine taxonomy, load trees + labels ---
-        self.taxonomy = self._determine_taxonomy()
-        self.trees = self._load_trees()
-        self._labels_df = self._load_labels()
-
-        # Parse identity for easy access
         self.ticker = self.client.identity.get('ticker', identifier)
 
+        # Cache raw filings for reference_period merging
+        self._df_filings = self.client.get_submissions()
+
+        # Determine taxonomy and load reference data
+        self.taxonomy = self._determine_taxonomy()
+        self.trees = self._load_trees()
+        self.concept_map = self._build_concept_map()
+
+    # ------------------------------------------------------------------ #
+    #  Internal helpers
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _data_dir() -> Path:
+        """Path to fundamentals/data/ relative to this file."""
+        return Path(__file__).parent.parent / "fundamentals" / "data"
+
+    @staticmethod
+    def _statement_trees(trees: dict[str, list]) -> dict[str, list]:
+        """Filter to only statement-type trees (income, balance, cashflow)."""
+        return {k: v for k, v in trees.items() if ' - Statement - ' in k}
+
     def _determine_taxonomy(self) -> str:
-        """
-        Determine which accounting taxonomy the company uses from its facts.
-        """
-        if self._df_facts.empty:
+        """Detect US-GAAP vs IFRS from the cached facts."""
+        df_facts = self.client.get_facts()
+        if df_facts.empty:
             return "us-gaap"
-        taxonomies = self._df_facts['taxonomy'].unique()
+        taxonomies = df_facts['taxonomy'].unique()
         for t in ['us-gaap', 'ifrs-full']:
             if t in taxonomies:
                 return t
         return "us-gaap"
 
-    @staticmethod
-    def _data_dir() -> Path:
-        """Return the path to the fundamentals/data directory."""
-        return Path(__file__).parent.parent / "fundamentals" / "data"
-
     def _load_trees(self) -> dict[str, list[Node]]:
-        """
-        Load taxonomy trees from the fundamentals/data/ JSON file for this company's taxonomy.
-
-        Returns a dict mapping tree descriptions (e.g. "124000 - Statement - Statement of Income")
-        to lists of root Node objects.
-        """
+        """Load taxonomy trees from fundamentals/data/."""
         file_name = self._TREE_FILES.get(self.taxonomy, "gaap_trees.json")
-        pkg_path = self._data_dir() / file_name
-
-        trees_dict: dict[str, list[Node]] = {}
-
+        path = self._data_dir() / file_name
+        trees: dict[str, list[Node]] = {}
         try:
-            with open(pkg_path, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 parser = ijson.kvitems(f, "")
                 for key, node_list in parser:
-                    trees_dict[key] = [Node.from_dict(n) for n in node_list]
-        except (FileNotFoundError, ModuleNotFoundError):
-            trees_dict = {}
-
-        return trees_dict
+                    trees[key] = [Node.from_dict(n) for n in node_list]
+        except FileNotFoundError:
+            trees = {}
+        return trees
 
     def _load_labels(self) -> pd.DataFrame | None:
-        """
-        Load label mappings from the fundamentals/data/ Parquet file for this company's taxonomy.
-        """
+        """Load label mapping parquet from fundamentals/data/."""
         file_name = self._LABEL_FILES.get(self.taxonomy, "gaap_labels.parquet")
-        pkg_path = self._data_dir() / file_name
-
+        path = self._data_dir() / file_name
         try:
             import polars as pl
-            df = pl.read_parquet(pkg_path)
-            if 'type' in df.columns and 'yf' in df.columns:
-                needed_cols = [c for c in ["code", "yf", "prob", "type", "balance_type", "count"] if c in df.columns]
-                df = df.select(needed_cols)
-                if "count" in df.columns:
-                    df = df.filter(pl.col("count") > 1)
+            df = pl.read_parquet(path)
+            needed = [c for c in ["code", "yf", "prob", "type", "count"] if c in df.columns]
+            df = df.select(needed)
+            if "count" in df.columns:
+                df = df.filter(pl.col("count") > 1)
             return df.to_pandas()
-        except (FileNotFoundError, ImportError, Exception):
+        except Exception:
             return None
 
-    def get_filings(self) -> pd.DataFrame:
-        """
-        Get cleaned submission history with formatted dates.
-        """
-        return self.client._clean_filings(self._df_filings)
-
-    def get_facts(self) -> pd.DataFrame:
-        """
-        Get financial facts organized per FILING PERIOD with line items extracted
-        via label-based taxonomy mapping.
-
-        Returns a DataFrame where each row is a (line_item, filing_period) observation,
-        enabling the data to feed into SeriesEngineV2 as vintage/point-in-time data.
-
-        Returns
-        -------
-        pd.DataFrame
-            Columns:
-                - filed:             When the filing was made (release date)
-                - accn:              Accession number (filing identifier)
-                - reference_period:  Report period end date
-                - form:              SEC form (10-K, 10-Q, etc.)
-                - fy:                Fiscal year
-                - fp:                Fiscal period
-                - period_type:       instant, quarterly, semi_annual, nine_month, annual
-                - line_item:         Standardized line item name (e.g. "Total Revenue")
-                - concept:           Raw XBRL concept code
-                - value:             The numeric value
-                - taxonomy:          Accounting taxonomy (us-gaap, ifrs-full)
-                - unit:              Unit of measure
-                - is_primary_period: Whether this fact aligns with the primary reporting period
-        """
-        df_facts = self._df_facts.copy()
-        df_filings = self._df_filings.copy()
-
-        if df_facts.empty:
-            return pd.DataFrame()
-
-        # --- Step 1: Standardize date types ---
-        for col in ['end', 'start', 'filed']:
-            if col in df_facts.columns:
-                df_facts[col] = pd.to_datetime(df_facts[col])
-
-        # --- Step 2: Build a period-type classification for each fact ---
-        df_facts['duration_days'] = (df_facts['end'] - df_facts['start']).dt.days.fillna(0)
-        df_facts['period_type'] = pd.cut(
-            df_facts['duration_days'],
-            bins=[-1, 45, 135, 225, 320, 450],
-            labels=['instant', 'quarterly', 'semi_annual', 'nine_month', 'annual']
-        )
-
-        # --- Step 3: Map raw concepts to standard line items via label mappings ---
-        if self._labels_df is not None:
-            label_map = self._build_label_map()
-            df_facts['line_item'] = df_facts['concept'].map(label_map)
-        else:
-            df_facts['line_item'] = df_facts['label']
-
-        # --- Step 4: Merge filing metadata (reference_period only) ---
-        # The facts DataFrame already has form, filed, fy, fp from SEC API.
-        # We only need reference_period (reportDate) from the filings.
-        df_filings_clean = df_filings.copy()
-        df_filings_clean['is_amendment'] = df_filings_clean['form'].str.contains('/A', case=False, na=False)
-
-        sub_meta = df_filings_clean[['accessionNumber', 'reportDate']].rename(
-            columns={
-                'accessionNumber': 'accn',
-                'reportDate': 'reference_period',
-            }
-        )
-        sub_meta['reference_period'] = pd.to_datetime(sub_meta['reference_period'])
-
-        df_facts = df_facts.merge(
-            sub_meta[['accn', 'reference_period']],
-            on='accn',
-            how='left'
-        )
-
-        # --- Step 5: Flag primary period matches ---
-        if 'reference_period' in df_facts.columns and 'end' in df_facts.columns:
-            mask_date = (df_facts['end'] - df_facts['reference_period']).dt.days.abs() <= 7
-            mask_form = (
-                ((df_facts['form'] == '10-Q') & (df_facts['period_type'] == 'quarterly')) |
-                ((df_facts['form'] == '10-K') & (df_facts['period_type'].isin(['annual', 'quarterly']))) |
-                (df_facts['period_type'] == 'instant')
-            )
-            df_facts['is_primary_period'] = mask_date & mask_form
-        else:
-            df_facts['is_primary_period'] = True
-
-        # --- Step 6: Build output ---
-        df_facts['value'] = pd.to_numeric(df_facts['val'], errors='coerce')
-
-        output_cols = [
-            'filed', 'accn', 'reference_period', 'form',
-            'fy', 'fp', 'period_type',
-            'line_item', 'concept', 'value', 'taxonomy', 'unit',
-            'is_primary_period'
-        ]
-        existing_cols = [c for c in output_cols if c in df_facts.columns]
-        df_result = df_facts[existing_cols].copy()
-
-        # Format dates as strings
-        for col in ['filed', 'reference_period']:
-            if col in df_result.columns:
-                df_result[col] = pd.to_datetime(df_result[col]).dt.strftime('%Y-%m-%d')
-
-        df_result = df_result.sort_values(['filed', 'line_item'], ascending=[False, True]).reset_index(drop=True)
-
-        return df_result
-
-    def _build_label_map(self) -> dict[str, str]:
-        """
-        Build a mapping from raw XBRL concept codes to standard line item names
-        using the loaded taxonomy labels.
-
-        The labels file contains columns: code (concept), yf (standard line item name),
-        prob (confidence).
-        """
-        if self._labels_df is None:
+    def _build_concept_map(self) -> dict[str, str]:
+        """Build {XBRL_concept: canonical_metric_name} from labels."""
+        labels = self._load_labels()
+        if labels is None:
             return {}
+        best = labels.loc[labels.groupby('code')['prob'].idxmax()]
+        return dict(zip(best['code'], best['yf']))
 
-        df_map = self._labels_df.loc[
-            self._labels_df.groupby('code')['prob'].idxmax()
-        ]
-        return dict(zip(df_map['code'], df_map['yf']))
+    # ------------------------------------------------------------------ #
+    #  Pipeline steps
+    # ------------------------------------------------------------------ #
 
-    def get_facts_per_filing(self) -> pd.DataFrame:
+    # --- Step 1: Map concepts to canonical metrics ---
+
+    def apply_concept_mapping(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Get facts grouped per filing, with line items pivoted into columns.
+        Map raw XBRL concept codes to canonical metric names.
 
-        This is the most useful view for feeding into SeriesEngineV2:
-        each row is a filing, each column is a line item.
-
-        Returns
-        -------
-        pd.DataFrame
-            Columns: filed, accn, reference_period, form, fy, fp, <line_item_1>, <line_item_2>, ...
+        Adds columns:
+            metric       : canonical name (e.g. "Total Revenue") or NaN if unmapped
+            is_mapped    : True if the concept was found in the label map
         """
-        # Returns a dataframe with line items to a standardised label
-        df = self.get_facts()
-        if df.empty:
-            return pd.DataFrame()
+        df = df.copy()
+        df['metric'] = df['concept'].map(self.concept_map)
+        df['is_mapped'] = df['metric'].notna()
+        # Fall back to SEC-provided label for unmapped concepts
+        df.loc[~df['is_mapped'], 'metric'] = df.loc[~df['is_mapped'], 'label']
+        return df
 
-        # Only keep primary period facts
-        df_primary = df[df['is_primary_period']].copy()
-        if df_primary.empty:
-            return pd.DataFrame()
+    # --- Step 2: Derive missing line items via calculation tree ---
 
-        # Deduplicate: same (filing, line_item) may have multiple values; keep first
-        group_cols = ['accn', 'filed', 'reference_period', 'form', 'fy', 'fp']
-        df_deduped = df_primary.drop_duplicates(subset=group_cols + ['line_item'])
-
-        pivot = df_deduped.pivot_table(
-            index=group_cols,
-            columns='line_item',
-            values='value',
-            aggfunc='first'
-        ).reset_index()
-
-        # Flatten column index
-        pivot.columns.name = None
-        pivot.columns = [str(c) for c in pivot.columns]
-
-        return pivot
-
-    def get_line_item_series(self, line_item: str) -> pd.DataFrame:
+    def apply_calculations(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Get vintage-style time series for a specific line item across all filings.
+        Derive computed line items using the nodetree calculation logic.
 
-        This output matches the BaseProvider.fetch_vintages() contract so it can
-        be used directly by SeriesEngineV2:
+        For each filing, loads available data into the nodetree (statement
+        trees only — income, balance sheet, cash flow), runs traversal,
+        and appends any derived values the tree can compute.
 
-            - date:             The observation period end date (reference_period)
-            - realtime_start:   When the filing was made (filed date) = release date
-            - realtime_end:     When the value was superseded (next filing for same period)
-            - value:            The numeric value for this line item
+        Returns the original DataFrame with additional derived rows appended.
+        """
+        if df.empty or not self.trees:
+            return df
+
+        # Only run on statement-type trees (not 60+ disclosure trees)
+        calc_trees = self._statement_trees(self.trees)
+        if not calc_trees:
+            return df
+
+        # Collect derived rows and concat once at the end
+        derived_rows = []
+
+        for accn, group in df.groupby('accn', dropna=True):
+            sec_data = dict(zip(group['concept'], group['val']))
+            if len(sec_data) < 2:
+                continue
+
+            for tree_name, nodes in calc_trees.items():
+                tree = NodeTree([n.copy() for n in nodes])
+                tree.load_sec_data(sec_data)
+                tree.get_all_values()
+                df_tree = tree.to_df()
+
+                if df_tree is None:
+                    continue
+                if hasattr(df_tree, 'to_pandas'):
+                    df_tree = df_tree.to_pandas()
+
+                for _, row in df_tree.iterrows():
+                    concept = row.get('code', '')
+                    value = row.get('value')
+                    balance = row.get('balance')
+
+                    if value is None or concept in sec_data:
+                        continue
+
+                    metric = self.concept_map.get(concept, concept)
+                    template = group.iloc[0]
+
+                    derived_rows.append({
+                        'end': template['end'],
+                        'val': value,
+                        'accn': template['accn'],
+                        'fy': template['fy'],
+                        'fp': template['fp'],
+                        'form': template.get('form'),
+                        'filed': template['filed'],
+                        'frame': template.get('frame'),
+                        'start': template.get('start'),
+                        'q': template.get('q'),
+                        'taxonomy': self.taxonomy,
+                        'concept': concept,
+                        'unit': template.get('unit'),
+                        'label': concept,
+                        'description': balance,
+                        'metric': metric,
+                        'is_mapped': True,
+                        'is_derived': True,
+                    })
+
+        if derived_rows:
+            df = pd.concat([df, pd.DataFrame(derived_rows)], ignore_index=True)
+
+        return df
+
+    # --- Step 3: Normalise periods ---
+
+    def normalise_periods(self, df: pd.DataFrame,
+                          frequency: str = 'quarterly') -> pd.DataFrame:
+        """
+        Resolve to one row per (metric, period, filing) with period-type flags.
+
+        - Classifies each fact as instant / quarterly / semi_annual / nine_month / annual
+        - Merges reference_period from filing metadata
+        - Flags is_primary_period: does this fact's end date align with the reportDate?
+          Amendment forms (10-K/A, 10-Q/A) are treated the same as their base forms.
+        - Derives standalone Q4 from FY - Q3 YTD for duration metrics.
 
         Parameters
         ----------
-        line_item : str
-            Standard line item name (e.g. "Total Revenue", "Net Income")
+        df : pd.DataFrame
+            Output of apply_concept_mapping() or apply_calculations().
+        frequency : str
+            Target frequency ('quarterly' or 'annual').
 
         Returns
         -------
         pd.DataFrame
-            Vintage data for this line item, compatible with SeriesEngineV2.
+            Columns: filed, accn, reference_period, form, fy, fp, period_type,
+                     metric, concept, value, unit, taxonomy, is_mapped, is_derived,
+                     is_primary_period, is_amendment.
         """
-        df = self.get_facts()
-        if df.empty or line_item not in df['line_item'].values:
+        if df.empty:
+            return pd.DataFrame()
+
+        df = df.copy()
+
+        # --- A. Period type classification ---
+        df['end'] = pd.to_datetime(df['end'])
+        df['start'] = pd.to_datetime(df['start'])
+        df['filed'] = pd.to_datetime(df['filed'])
+        df['duration_days'] = (df['end'] - df['start']).dt.days.fillna(0)
+        df['period_type'] = pd.cut(
+            df['duration_days'],
+            bins=[-1, 45, 135, 225, 320, 450],
+            labels=['instant', 'quarterly', 'semi_annual', 'nine_month', 'annual'],
+        )
+
+        # --- B. Flag amendments ---
+        df['is_amendment'] = df['form'].str.contains('/A', case=False, na=False)
+
+        # --- C. Merge reference_period ---
+        sub_meta = self._df_filings[['accessionNumber', 'reportDate']].rename(
+            columns={'accessionNumber': 'accn', 'reportDate': 'reference_period'}
+        )
+        sub_meta['reference_period'] = pd.to_datetime(sub_meta['reference_period'])
+        df = df.merge(sub_meta, on='accn', how='left')
+
+        # --- D. Flag primary period matches ---
+        df_amend = df['form'].str.replace(r'/A.*$', '', regex=True)
+        mask_date = (df['end'] - df['reference_period']).dt.days.abs() <= 7
+        mask_form = (
+                ((df_amend == '10-Q') & (df['period_type'] == 'quarterly')) |
+                ((df_amend == '10-K') & (df['period_type'].isin(['annual', 'quarterly']))) |
+                (df['period_type'] == 'instant')
+        )
+        df['is_primary_period'] = mask_date & mask_form
+
+        # --- E. Corrected Q4 Derivation ---
+        if 'is_derived' not in df.columns:
+            df['is_derived'] = False
+
+        derived_q4_rows = []
+        # Filter for Flow metrics that could have a 9-month and 12-month value in the same filing
+        df_duration = df[df['period_type'] != 'instant'].copy()
+
+        df_duration = df_duration[['accn', 'form', 'taxonomy',
+                                   'concept', 'metric',
+                                   'fy', 'fp', 'q',
+                                   'start', 'end', 'filed', 'duration_days',
+                                   'period_type', 'reference_period',
+                                   'is_primary_period', 'frame',
+                                   'val', 'unit',
+                                   'is_mapped', 'is_derived', 'is_amendment']]
+
+        df_duration = df_duration.sort_values(by='end', ascending=False)
+        # df_duration = df_duration[df_duration['metric'] == 'Total Revenue']
+
+        for metric, group in df_duration.groupby('metric'):
+            # Identify all versions of Annual filings (Originals + Amendments)
+            annual_versions = group[group['period_type'] == 'annual']
+
+            for _, ann_version in annual_versions.iterrows():
+                # Find all standalone quarterly observations that:
+                # 1. Start on or after the Annual start
+                # 2. End before the Annual end
+                # 3. Were filed before this specific Annual version
+                pit_quarters = group[
+                    (group['period_type'] == 'quarterly') &
+                    (group['start'] >= ann_version['start']) &
+                    (group['end'] < ann_version['end']) &
+                    (group['filed'] <= ann_version['filed'])
+                    ]
+
+                # Use latest revision of each quarter available at the time of the Annual filing
+                latest_pit_qs = pit_quarters.sort_values('filed').groupby('end').last()
+
+                # Verify we have roughly 3 quarters of data (~250-280 days)
+                if not latest_pit_qs.empty and latest_pit_qs['duration_days'].sum() >= 250:
+                    q4_val = ann_version['val'] - latest_pit_qs['val'].sum()
+
+                    # Build Derived Q4 from the Annual template
+                    q4_row = ann_version.copy()
+                    q4_row['val'] = q4_val
+                    q4_row['fp'] = 'Q4'
+                    # Note: We set start to the end of the last known quarter
+                    q4_row['start'] = latest_pit_qs.index.max()
+                    q4_row['is_derived'] = True
+                    q4_row['is_primary_period'] = True
+                    q4_row['label'] = f"{ann_version.get('label', metric)} (PIT Derived Q4 via Q-Sum)"
+
+                    derived_q4_rows.append(q4_row)
+
+        if derived_q4_rows:
+            df_q4 = pd.DataFrame(derived_q4_rows).reset_index(drop=True)
+
+            # Force correct types and recalculate duration
+            df_q4['end'] = pd.to_datetime(df_q4['end'])
+            df_q4['start'] = pd.to_datetime(df_q4['start'])
+            df_q4['duration_days'] = (df_q4['end'] - df_q4['start']).dt.days
+
+            # Re-classify to ensure none are 'instant'
+            df_q4['period_type'] = pd.cut(
+                df_q4['duration_days'],
+                bins=[-1, 45, 135, 225, 320, 450],
+                labels=['instant', 'quarterly', 'semi_annual', 'nine_month', 'annual'],
+            )
+
+            df = pd.concat([df, df_q4], ignore_index=True)
+
+        # --- F. Final Sort and Cleanup ---
+        # Deduplicate to prevent identical facts from multiple trees within one filing
+        df = df.drop_duplicates(subset=['accn', 'metric', 'fp', 'end', 'val'])
+        df = df.sort_values(['filed', 'end', 'metric'], ascending=[False, False, True]).reset_index(drop=True)
+
+        # --- Formatting
+
+        df = df[['accn', 'form', 'taxonomy',
+                 'concept', 'metric',
+                 'fy', 'fp', 'q',
+                 'start', 'end', 'filed', 'duration_days',
+                 'period_type', 'reference_period',
+                 'is_primary_period', 'frame',
+                 'val', 'unit',
+                 'is_mapped', 'is_derived', 'is_amendment']]
+
+        # df = df[df['metric'] == 'Total Revenue']
+
+        return df
+
+    # --- Orchestrator ---
+
+    def get_standardised_facts(self, df: pd.DataFrame | None = None,
+                               frequency: str = 'quarterly') -> pd.DataFrame:
+        """
+        Run the full pipeline: map -> calculate -> normalise.
+
+        Parameters
+        ----------
+        df : pd.DataFrame or None
+            Raw facts DataFrame from EdgarClient.get_facts().
+            If None, calls self.client.get_facts().
+        frequency : str
+            Target reporting frequency ('quarterly' or 'annual').
+
+        Returns
+        -------
+        pd.DataFrame
+            Standardised facts with canonical metric names and period metadata.
+        """
+        if df is None:
+            df = self.client.get_facts()
+
+        if df.empty:
+            return df
+
+        df = self.apply_concept_mapping(df)
+        df = self.apply_calculations(df)
+        df = self.normalise_periods(df, frequency)
+
+        return df
+
+    # ------------------------------------------------------------------ #
+    #  Caching & convenience methods on standardised facts
+    # ------------------------------------------------------------------ #
+
+    def _get_or_compute_sf(self, df: pd.DataFrame | None = None,
+                           frequency: str = 'quarterly') -> pd.DataFrame:
+        """Get cached standardised facts, or compute and cache them."""
+
+        cache_key = id(df) if df is not None else '__default__'
+
+        if not hasattr(self, '_sf_cache'):
+            self._sf_cache = {}
+
+        if cache_key not in self._sf_cache:
+            self._sf_cache[cache_key] = self.get_standardised_facts(df, frequency)
+
+        return self._sf_cache[cache_key]
+
+    def clear_cache(self):
+        """Clear cached standardised facts so the next call recomputes."""
+        self._sf_cache = {}
+
+    def get_line_item_series(self, metric: str,
+                             df: pd.DataFrame | None = None,
+                             period: str = 'quarterly') -> pd.DataFrame:
+        """
+        Get vintage-style time series for a specific metric.
+
+        The standardised facts DataFrame is cached on first call (per input df), so
+        querying multiple metrics in succession reuses the cache.
+
+        Parameters
+        ----------
+        metric : str
+            Canonical metric name (e.g. "Total Revenue", "Net Income").
+        df : pd.DataFrame or None
+            Raw facts DataFrame. If None, uses self.client.get_facts().
+        period : str, default 'quarterly'
+            'quarterly' — returns only quarterly observations (fp in Q1,Q2,Q3,Q4).
+            'annual'   — returns only annual observations (fp == 'FY').
+
+        Returns
+        -------
+        pd.DataFrame
+            Columns: date, realtime_start, realtime_end, value
+            Matches the BaseProvider.fetch_vintages() contract.
+        """
+        df_norm = self._get_or_compute_sf(df, period)
+
+        if df_norm.empty or metric not in df_norm['metric'].values:
             return pd.DataFrame(columns=['date', 'realtime_start', 'realtime_end', 'value'])
 
-        # Filter to this line item + primary period only
-        df_item = df[(df['line_item'] == line_item) & (df['is_primary_period'])].copy()
+        # Filter to this metric + primary period #TODO: check logic here (it is taking previous values for a calculated annual)
+        df_item = df_norm[(df_norm['metric'] == metric) & (df_norm['is_primary_period'])].copy()
         if df_item.empty:
             return pd.DataFrame(columns=['date', 'realtime_start', 'realtime_end', 'value'])
 
-        # Standardize column names per BaseProvider contract
+        if period == 'quarterly':
+            df_item = df_item[df_item['fp'].isin(['Q1', 'Q2', 'Q3', 'Q4'])].copy()
+        elif period == 'annual':
+            df_item = df_item[df_item['fp'] == 'FY'].copy()
+        else:
+            raise ValueError("period must be 'quarterly' or 'annual'")
+
+        if df_item.empty:
+            return pd.DataFrame(columns=['date', 'realtime_start', 'realtime_end', 'value'])
+
+        # Map to vintage contract columns
         df_item['date'] = pd.to_datetime(df_item['reference_period']).dt.normalize()
         df_item['realtime_start'] = pd.to_datetime(df_item['filed']).dt.normalize()
-        df_item['value'] = pd.to_numeric(df_item['value'], errors='coerce')
-
-        # Sort for revision calculation
+        df_item['value'] = pd.to_numeric(df_item['val'], errors='coerce')
         df_item = df_item.sort_values(['date', 'realtime_start'])
 
-        # Compute realtime_end: for each reference period, the next revision's start date
-        # (i.e., when this value was superseded by a newer filing for same period)
-        def _compute_realtime_end(group):
-            group = group.sort_values('realtime_start')
-            group['realtime_end'] = group['realtime_start'].shift(-1).fillna(pd.Timestamp.max.normalize())
-            return group
+        # realtime_end = next revision for same reference period
+        # This naturally handles amendments: an amendment for the same metric/date
+        # will appear as a new row with a later realtime_start. The .shift(-1)
+        # sets the original's realtime_end to the amendment's realtime_start.
+        def _realtime_end(group):
+            g = group.sort_values('realtime_start')
+            g['realtime_end'] = g['realtime_start'].shift(-1).fillna(pd.Timestamp.max.normalize())
+            return g
 
-        df_item = df_item.groupby('date', group_keys=False).apply(_compute_realtime_end)
-
-        # Filter to ensure realtime_start < realtime_end
+        df_item = df_item.groupby('date', group_keys=False).apply(_realtime_end)
         df_item = df_item[df_item['realtime_start'] < df_item['realtime_end']]
 
-        # Format dates as strings
         for col in ['date', 'realtime_start', 'realtime_end']:
-            if col in df_item.columns:
-                df_item[col] = pd.to_datetime(df_item[col]).dt.strftime('%Y-%m-%d')
+            df_item[col] = pd.to_datetime(df_item[col]).dt.strftime('%Y-%m-%d')
 
         return df_item[['date', 'realtime_start', 'realtime_end', 'value']].reset_index(drop=True)
 
-    def get_facts_by_node_tree(self) -> pd.DataFrame:
-        """
-        Get financial facts for each filing by running the full nodetree logic.
-
-        For each unique filing (grouped by filing date), this method:
-        1. Collects all data points in that filing
-        2. Loads them into the nodetree for taxonomy-aware extraction
-        3. Extracts structured line items from the tree
-
-        This is the most accurate method as it uses the full nodetree traversal
-        logic from fundamentals/core.py, handling different taxonomies properly.
-
-        Returns
-        -------
-        pd.DataFrame
-            Columns: filed, accn, form, reference_period, line_item, concept, value, balance, tree_source
-        """
-        df_facts = self._df_facts.copy()
-        df_filings = self._df_filings.copy()
-
-        if df_facts.empty or not self.trees:
-            return pd.DataFrame()
-
-        # Standardize dates
-        df_facts['filed'] = pd.to_datetime(df_facts['filed'])
-        df_facts['end'] = pd.to_datetime(df_facts['end'])
-
-        # Merge with filings to get form type and reference_period
-        if 'accessionNumber' in df_filings.columns:
-            sub_map = df_filings[['accessionNumber', 'reportDate', 'form']].rename(
-                columns={'accessionNumber': 'accn', 'reportDate': 'reference_period'}
-            )
-            df_facts = df_facts.merge(sub_map, on='accn', how='left')
-            df_facts['reference_period'] = pd.to_datetime(df_facts['reference_period'])
-
-        results = []
-
-        # Group by (filed, accn) to get each filing event
-        for (filed_date, accn), group in df_facts.groupby(['filed', 'accn']):
-            # Build the data dict: concept -> value
-            sec_data_dict = dict(zip(group['concept'], group['val']))
-
-            if len(sec_data_dict) < 2:
-                continue  # Skip filings with too few data points
-
-            form = group['form'].iloc[0] if 'form' in group.columns else ''
-            ref_period = group['reference_period'].iloc[0] if 'reference_period' in group.columns else None
-
-            # Run nodetree logic for each tree type (income_statement, balance_sheet, cash_flow)
-            for tree_name, nodes in self.trees.items():
-                nodes_copy = [n.copy() for n in nodes]
-                tree = NodeTree(nodes_copy)
-                tree.load_sec_data(sec_data_dict)
-                tree.get_all_values()
-
-                df_tree = tree.to_df()
-                if df_tree is not None:
-                    # Convert polars -> pandas if needed
-                    if hasattr(df_tree, 'to_pandas'):
-                        df_tree = df_tree.to_pandas()
-
-                    for _, row in df_tree.iterrows():
-                        results.append({
-                            'filed': filed_date,
-                            'accn': accn,
-                            'form': form,
-                            'reference_period': ref_period,
-                            'line_item': row.get('yf', row.get('code', '')),
-                            'concept': row.get('code', ''),
-                            'value': row.get('value', 0),
-                            'balance': row.get('balance', 0),
-                            'tree_source': tree_name,
-                        })
-
-        if not results:
-            return pd.DataFrame()
-
-        result = pd.DataFrame(results)
-
-        # Format dates
-        result['filed'] = pd.to_datetime(result['filed']).dt.strftime('%Y-%m-%d')
-        if 'reference_period' in result.columns:
-            result['reference_period'] = pd.to_datetime(result['reference_period']).dt.strftime('%Y-%m-%d')
-
-        return result.sort_values(['filed', 'tree_source', 'line_item']).reset_index(drop=True)
-
 
 if __name__ == '__main__':
-    test = EdgarDataset("ADM")
-    filings = test.get_filings()
-    facts = test.get_facts()
-    facts_per_filing = test.get_facts_per_filing()
-    line_item_series = test.get_line_item_series("Total Revenue")
-    facts_by_tree = test.get_facts_by_node_tree()
+    import warnings
+    warnings.filterwarnings('ignore')
 
-    print("=== Facts (per filing, with line items) ===")
-    if not facts.empty:
-        print(facts.head(20).to_string(index=False))
-        print(f"\n... ({len(facts)} rows)")
-    else:
-        print("(empty)")
+    ds = EdgarDataset("AAPL")
+    raw_df = ds.client.get_facts()
 
-    print("\n=== Facts Per Filing (pivoted) ===")
-    if not facts_per_filing.empty:
-        print(facts_per_filing.head(5).to_string(index=False))
-        print(f"\n... ({len(facts_per_filing)} rows, {len(facts_per_filing.columns)} columns)")
-    else:
-        print("(empty)")
+    print("=== get_standardised_facts() ===")
+    sf = ds.get_standardised_facts(raw_df)
+    print(f"Shape: {sf.shape}")
+    metrics = sf['metric'].dropna().unique()
+    print(f"Unique metrics: {len(metrics)}")
 
-    print(f"\n=== Line Item Series: Total Revenue ===")
-    if not line_item_series.empty:
-        print(line_item_series.head(10).to_string(index=False))
-        print(f"\n... ({len(line_item_series)} rows)")
-    else:
-        print("(empty)")
+    print("\n=== get_line_item_series() with period filter ===")
+    for p in ['quarterly']:
+        rev = ds.get_line_item_series('Total Revenue', raw_df, period=p)
+        print(f"  Total Revenue ({p}): {len(rev)} rows")
+        if not rev.empty:
+            print(f"    {rev.head(2).to_string(index=False)}")
+            print(f"    ...")
 
-    print(f"\n=== Facts By Node Tree ===")
-    if not facts_by_tree.empty:
-        print(facts_by_tree.head(20).to_string(index=False))
-        print(f"\n... ({len(facts_by_tree)} rows)")
-    else:
-        print("(empty)")
+    print("\n=== Amendment handling check ===")
+    amendments = sf[sf['is_amendment']]
+    print(f"  Amendment rows in standardised facts: {len(amendments)}")
+    if not amendments.empty:
+        print(f"  Example: {amendments[['filed','form','metric','accn']].head(3).to_string(index=False)}")
