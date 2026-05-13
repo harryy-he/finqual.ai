@@ -325,10 +325,6 @@ class EdgarDataset:
                     q4_row['is_derived'] = True
                     q4_row['label'] = f"{ann_version.get('label', metric)} (PIT Derived Q4 via Q-Sum)"
 
-                    # Logic: Only Primary if the data matches the "age" of the filing
-                    report_year = pd.to_datetime(ann_version['filed']).year
-                    period_year = pd.to_datetime(ann_version['end']).year
-
                     # Primary period flag
                     days_diff = abs((q4_row['end'] - q4_row['reference_period']).days)
                     q4_row['is_primary_period'] = days_diff <= 7
