@@ -323,8 +323,15 @@ class EdgarDataset:
                     # Note: We set start to the end of the last known quarter
                     q4_row['start'] = latest_pit_qs.index.max()
                     q4_row['is_derived'] = True
-                    q4_row['is_primary_period'] = True
                     q4_row['label'] = f"{ann_version.get('label', metric)} (PIT Derived Q4 via Q-Sum)"
+
+                    # Logic: Only Primary if the data matches the "age" of the filing
+                    report_year = pd.to_datetime(ann_version['filed']).year
+                    period_year = pd.to_datetime(ann_version['end']).year
+
+                    # Primary period flag
+                    days_diff = abs((q4_row['end'] - q4_row['reference_period']).days)
+                    q4_row['is_primary_period'] = days_diff <= 7
 
                     derived_q4_rows.append(q4_row)
 
@@ -446,10 +453,11 @@ class EdgarDataset:
         """
         df_norm = self._get_or_compute_sf(df, period)
 
+        # Return blank dataframe is metric is not in dataframe
         if df_norm.empty or metric not in df_norm['metric'].values:
             return pd.DataFrame(columns=['date', 'realtime_start', 'realtime_end', 'value'])
 
-        # Filter to this metric + primary period #TODO: check logic here (it is taking previous values for a calculated annual)
+        # Filter to this metric + primary period
         df_item = df_norm[(df_norm['metric'] == metric) & (df_norm['is_primary_period'])].copy()
         if df_item.empty:
             return pd.DataFrame(columns=['date', 'realtime_start', 'realtime_end', 'value'])
