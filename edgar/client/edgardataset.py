@@ -497,25 +497,13 @@ class EdgarDataset:
 
 if __name__ == '__main__':
     import warnings
+
     warnings.filterwarnings('ignore')
 
-    ds = EdgarDataset("AAPL")
-    raw_df = ds.client.get_facts()
-
-    print("=== get_standardised_facts() ===")
-    sf = ds.get_standardised_facts(raw_df)
-    metrics = sf['metric'].dropna().unique()
-
-    print("\n=== get_line_item_series() with period filter ===")
-    for p in ['quarterly']:
-        # rev = ds.get_line_item_series('Total Revenue', raw_df, period=p)
-        ocf = ds.get_line_item_series('Operating Cash Flow', raw_df, period=p)
-
-    print("\n=== Amendment handling check ===")
-    amendments = sf[sf['is_amendment']]
+    ds = EdgarDataset("AMZN")
+    df_raw = ds.client.get_facts()
 
     cashflow_list = [
-
         "Operating Cash Flow",
         "Depreciation And Amortization",
 
@@ -550,3 +538,72 @@ if __name__ == '__main__':
         'Pretax Income',  # 'Total Expenses'
         'Tax Provision', 'Net Income',
     ]
+
+    # Define a helper to build a statement dataframe
+    def build_statement(name, metric_list, dataset, raw_data,
+                        period='quarterly'):
+        print(f"Building {name} ({period})...")
+        statement_rows = []
+
+        for metric in metric_list:
+            try:
+                # df_series has columns: [date, realtime_start, realtime_end, value]
+                df_series = dataset.get_line_item_series(metric, raw_data,
+                                                         period=period)
+
+                if not df_series.empty:
+                    # Add the metric name so we can pivot on it later
+                    df_series['metric'] = metric
+                    statement_rows.append(df_series)
+
+            except Exception as e:
+                print(f"Error retrieving {metric}: {e}")
+
+        if not statement_rows:
+            return pd.DataFrame()
+
+        # 1. Combine all vertical series
+        df_long = pd.concat(statement_rows, ignore_index=True)
+
+        # 2. Pivot to horizontal format
+        # Rows: Metric, Columns: Date, Values: value
+        df_wide = df_long.pivot_table(
+            index='metric',
+            columns='date',
+            values='value',
+            aggfunc='last'  # Take the latest PIT value if duplicates exist
+        )
+
+        # 3. Reindex to preserve the order of your input metric_list
+        # This ensures 'Total Revenue' stays above 'Net Income', etc.
+        df_wide = df_wide.reindex(metric_list)
+
+        # 4. Sort columns (dates) descending so latest data is on the left
+        df_wide = df_wide.sort_index(axis=1, ascending=False)
+
+        # Optional: Format column names to 'YYYY-MM-DD' strings for readability
+        df_wide.columns = [
+            d.strftime('%Y-%m-%d') if hasattr(d, 'strftime') else d for d in
+            df_wide.columns]
+
+        return df_wide
+
+    # Generate Statements
+    df_income_stmt = build_statement("Income Statement", income_list, ds, df_raw)
+    df_balance_sheet = build_statement("Balance Sheet", balance_list, ds, df_raw)
+    df_cash_flow = build_statement("Cash Flow", cashflow_list, ds, df_raw)
+
+    # --- Display Results ---
+    print("\n--- INCOME STATEMENT (PIT) ---")
+    # Show the 5 most recent periods
+    print(df_income_stmt.iloc[:, :5].to_string())
+
+    print("\n--- BALANCE SHEET (PIT) ---")
+    print(df_balance_sheet.iloc[:, :5].to_string())
+
+    print("\n--- CASH FLOW (PIT) ---")
+    print(df_cash_flow.iloc[:, :5].to_string())
+
+    print("\n=== Amendment handling check ===")
+    df_sf = ds.get_standardised_facts(df_raw)
+    amendments = df_sf[df_sf['is_amendment']]
