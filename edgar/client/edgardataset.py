@@ -212,8 +212,7 @@ class EdgarDataset:
 
     # --- Step 3: Normalise periods ---
 
-    def normalise_periods(self, df: pd.DataFrame,
-                          frequency: str = 'quarterly') -> pd.DataFrame:
+    def normalise_periods(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         Resolve to one row per (metric, period, filing) with period-type flags.
 
@@ -227,8 +226,6 @@ class EdgarDataset:
         ----------
         df : pd.DataFrame
             Output of apply_concept_mapping() or apply_calculations().
-        frequency : str
-            Target frequency ('quarterly' or 'annual').
 
         Returns
         -------
@@ -272,12 +269,8 @@ class EdgarDataset:
                 (df['period_type'] == 'instant')
         )
         df['is_primary_period'] = mask_date & mask_form
+        df['is_derived'] = False
 
-        # --- E. Corrected Q4 Derivation ---
-        if 'is_derived' not in df.columns:
-            df['is_derived'] = False
-
-        derived_q4_rows = []
         # Filter for Flow metrics that could have a 9-month and 12-month value in the same filing
         df_duration = df[df['period_type'] != 'instant'].copy()
 
@@ -291,62 +284,76 @@ class EdgarDataset:
                                    'is_mapped', 'is_derived', 'is_amendment']]
 
         df_duration = df_duration.sort_values(by='end', ascending=False)
-        # df_duration = df_duration[df_duration['metric'] == 'Total Revenue']
+
+        # --- E. Generalized PIT Derivation (Subtraction + Summation Fallback) ---
+        derived_rows = []
+
+        # Define container -> sub-container subtraction relationships
+        subtraction_targets = [
+            ('annual', 'nine_month', 'Q4'),
+            ('nine_month', 'semi_annual', 'Q3'),
+            ('semi_annual', 'quarterly', 'Q2')
+        ]
 
         for metric, group in df_duration.groupby('metric'):
-            # Identify all versions of Annual filings (Originals + Amendments)
-            annual_versions = group[group['period_type'] == 'annual']
+            for container_type, sub_type, target_fp in subtraction_targets:
+                containers = group[group['period_type'] == container_type]
 
-            for _, ann_version in annual_versions.iterrows():
-                # Find all standalone quarterly observations that:
-                # 1. Start on or after the Annual start
-                # 2. End before the Annual end
-                # 3. Were filed before this specific Annual version
-                pit_quarters = group[
-                    (group['period_type'] == 'quarterly') &
-                    (group['start'] >= ann_version['start']) &
-                    (group['end'] < ann_version['end']) &
-                    (group['filed'] <= ann_version['filed'])
-                    ]
+                for _, container_row in containers.iterrows():
+                    # --- Attempt 1: Subtraction (The Preferred Method) ---
+                    sub_periods = group[group['period_type'] == sub_type]
+                    pit_matches = sub_periods[
+                        (sub_periods['start'] == container_row['start']) &
+                        (sub_periods['end'] < container_row['end']) &
+                        (sub_periods['filed'] <= container_row['filed'])
+                        ]
 
-                # Use latest revision of each quarter available at the time of the Annual filing
-                latest_pit_qs = pit_quarters.sort_values('filed').groupby('end').last()
+                    if not pit_matches.empty:
+                        sub_row = pit_matches.sort_values('filed').iloc[-1]
+                        standalone_val = container_row['val'] - sub_row['val']
+                        start_date = sub_row['end']
+                        derivation_path = "Subtraction"
 
-                # Verify we have roughly 3 quarters of data (~250-280 days)
-                if not latest_pit_qs.empty and latest_pit_qs['duration_days'].sum() >= 250:
-                    q4_val = ann_version['val'] - latest_pit_qs['val'].sum()
+                    # --- Attempt 2: Summation Fallback (Only if Subtraction Fails) ---
+                    else:
+                        # Find standalone quarters that fit inside this container
+                        pit_quarters = group[
+                            (group['period_type'] == 'quarterly') &
+                            (group['start'] >= container_row['start']) &
+                            (group['end'] < container_row['end']) &
+                            (group['filed'] <= container_row['filed'])
+                            ]
 
-                    # Build Derived Q4 from the Annual template
-                    q4_row = ann_version.copy()
-                    q4_row['val'] = q4_val
-                    q4_row['fp'] = 'Q4'
-                    # Note: We set start to the end of the last known quarter
-                    q4_row['start'] = latest_pit_qs.index.max()
-                    q4_row['is_derived'] = True
-                    q4_row['label'] = f"{ann_version.get('label', metric)} (PIT Derived Q4 via Q-Sum)"
+                        # Deduplicate: latest revision of each quarter by end-date
+                        latest_qs = pit_quarters.sort_values('filed').groupby('end').last()
 
-                    # Primary period flag
-                    days_diff = abs((q4_row['end'] - q4_row['reference_period']).days)
-                    q4_row['is_primary_period'] = days_diff <= 7
+                        # Target durations: Annual ~270 days of history, 9M ~180, 6M ~90
+                        target_days = {'annual': 250, 'nine_month': 160, 'semi_annual': 70}[container_type]
 
-                    derived_q4_rows.append(q4_row)
+                        if not latest_qs.empty and latest_qs['duration_days'].sum() >= target_days:
+                            standalone_val = container_row['val'] - latest_qs['val'].sum()
+                            start_date = latest_qs.index.max()
+                            derivation_path = "Summation"
+                        else:
+                            continue  # Both methods failed for this container
 
-        if derived_q4_rows:
-            df_q4 = pd.DataFrame(derived_q4_rows).reset_index(drop=True)
+                    # --- Create the Derived Row ---
+                    new_row = container_row.copy()
+                    new_row['val'] = standalone_val
+                    new_row['fp'] = target_fp
+                    new_row['start'] = start_date
+                    new_row['is_derived'] = True
+                    new_row['label'] = f"{container_row.get('metric')} (PIT Derived {target_fp} via {derivation_path})"
+                    new_row['duration_days'] = (new_row['end'] - new_row['start']).days
 
-            # Force correct types and recalculate duration
-            df_q4['end'] = pd.to_datetime(df_q4['end'])
-            df_q4['start'] = pd.to_datetime(df_q4['start'])
-            df_q4['duration_days'] = (df_q4['end'] - df_q4['start']).dt.days
+                    days_diff = abs((new_row['end'] - new_row['reference_period']).days)
+                    new_row['is_primary_period'] = days_diff <= 7
+                    derived_rows.append(new_row)
 
-            # Re-classify to ensure none are 'instant'
-            df_q4['period_type'] = pd.cut(
-                df_q4['duration_days'],
-                bins=[-1, 45, 135, 225, 320, 450],
-                labels=['instant', 'quarterly', 'semi_annual', 'nine_month', 'annual'],
-            )
-
-            df = pd.concat([df, df_q4], ignore_index=True)
+        if derived_rows:
+            df_derived = pd.DataFrame(derived_rows).reset_index(drop=True)
+            df_derived['period_type'] = 'quarterly'
+            df = pd.concat([df, df_derived], ignore_index=True)
 
         # --- F. Final Sort and Cleanup ---
         # Deduplicate to prevent identical facts from multiple trees within one filing
@@ -370,8 +377,7 @@ class EdgarDataset:
 
     # --- Orchestrator ---
 
-    def get_standardised_facts(self, df: pd.DataFrame | None = None,
-                               frequency: str = 'quarterly') -> pd.DataFrame:
+    def get_standardised_facts(self, df: pd.DataFrame | None = None) -> pd.DataFrame:
         """
         Run the full pipeline: map -> calculate -> normalise.
 
@@ -380,8 +386,6 @@ class EdgarDataset:
         df : pd.DataFrame or None
             Raw facts DataFrame from EdgarClient.get_facts().
             If None, calls self.client.get_facts().
-        frequency : str
-            Target reporting frequency ('quarterly' or 'annual').
 
         Returns
         -------
@@ -396,7 +400,7 @@ class EdgarDataset:
 
         df = self.apply_concept_mapping(df)
         df = self.apply_calculations(df)
-        df = self.normalise_periods(df, frequency)
+        df = self.normalise_periods(df)
 
         return df
 
@@ -404,8 +408,7 @@ class EdgarDataset:
     #  Caching & convenience methods on standardised facts
     # ------------------------------------------------------------------ #
 
-    def _get_or_compute_sf(self, df: pd.DataFrame | None = None,
-                           frequency: str = 'quarterly') -> pd.DataFrame:
+    def _get_or_compute_sf(self, df: pd.DataFrame | None = None) -> pd.DataFrame:
         """Get cached standardised facts, or compute and cache them."""
 
         cache_key = id(df) if df is not None else '__default__'
@@ -414,7 +417,7 @@ class EdgarDataset:
             self._sf_cache = {}
 
         if cache_key not in self._sf_cache:
-            self._sf_cache[cache_key] = self.get_standardised_facts(df, frequency)
+            self._sf_cache[cache_key] = self.get_standardised_facts(df)
 
         return self._sf_cache[cache_key]
 
@@ -447,7 +450,7 @@ class EdgarDataset:
             Columns: date, realtime_start, realtime_end, value
             Matches the BaseProvider.fetch_vintages() contract.
         """
-        df_norm = self._get_or_compute_sf(df, period)
+        df_norm = self._get_or_compute_sf(df)
 
         # Return blank dataframe is metric is not in dataframe
         if df_norm.empty or metric not in df_norm['metric'].values:
@@ -459,9 +462,9 @@ class EdgarDataset:
             return pd.DataFrame(columns=['date', 'realtime_start', 'realtime_end', 'value'])
 
         if period == 'quarterly':
-            df_item = df_item[df_item['fp'].isin(['Q1', 'Q2', 'Q3', 'Q4'])].copy()
+            df_item = df_item[df_item['period_type'] == period].copy()
         elif period == 'annual':
-            df_item = df_item[df_item['fp'] == 'FY'].copy()
+            df_item = df_item[df_item['period_type'] == period].copy()
         else:
             raise ValueError("period must be 'quarterly' or 'annual'")
 
@@ -501,20 +504,49 @@ if __name__ == '__main__':
 
     print("=== get_standardised_facts() ===")
     sf = ds.get_standardised_facts(raw_df)
-    print(f"Shape: {sf.shape}")
     metrics = sf['metric'].dropna().unique()
-    print(f"Unique metrics: {len(metrics)}")
 
     print("\n=== get_line_item_series() with period filter ===")
     for p in ['quarterly']:
-        rev = ds.get_line_item_series('Total Revenue', raw_df, period=p)
-        print(f"  Total Revenue ({p}): {len(rev)} rows")
-        if not rev.empty:
-            print(f"    {rev.head(2).to_string(index=False)}")
-            print(f"    ...")
+        # rev = ds.get_line_item_series('Total Revenue', raw_df, period=p)
+        ocf = ds.get_line_item_series('Operating Cash Flow', raw_df, period=p)
 
     print("\n=== Amendment handling check ===")
     amendments = sf[sf['is_amendment']]
-    print(f"  Amendment rows in standardised facts: {len(amendments)}")
-    if not amendments.empty:
-        print(f"  Example: {amendments[['filed','form','metric','accn']].head(3).to_string(index=False)}")
+
+    cashflow_list = [
+
+        "Operating Cash Flow",
+        "Depreciation And Amortization",
+
+        "Investing Cash Flow",
+
+        "Financing Cash Flow",
+        "End Cash Position",
+    ]
+
+    balance_list = [
+        "Total Assets",
+        "Current Assets", "Other Short Term Investments", "Receivables",
+        "Inventory", "Other Current Assets",
+        "Total Non Current Assets", "Net PPE", "Goodwill",
+        "Investments And Advances", "Other Non-Current Assets",
+
+        "Total Liabilities Net Minority Interest",
+        "Current Liabilities", "Accounts Payable", "Current Debt",
+        "Current Capital Lease Obligation", "Other Current Liabilities",
+        "Total Non Current Liabilities Net Minority Interest",
+        "Long Term Debt", "Long Term Capital Lease Obligation",
+        "Other Non-Current Liabilities",
+
+        "Stockholders Equity", "Capital Stock", "Retained Earnings",
+    ]
+
+    income_list = [
+        'Total Revenue', 'Cost Of Revenue', 'Gross Profit',
+        'Selling General And Administration', 'Research And Development',
+        'Other Operating Income Expense', 'Operating Income',
+        "Interest Expense", 'Other Non Operating Income Expense',
+        'Pretax Income',  # 'Total Expenses'
+        'Tax Provision', 'Net Income',
+    ]
