@@ -13,7 +13,7 @@ from providers.base_provider import BaseProvider
 from seriesengine.pit_frame import PITDataFrame
 
 
-class SeriesEngineV2:
+class SeriesEngine:
     """
     V2 Series Engine: All methods refactored to use get_release_events as the backbone.
     
@@ -127,6 +127,7 @@ class SeriesEngineV2:
             pit_date_col="release_date",
         )
 
+    # TODO: can take in multiple series_id
     def get_daily_series(
         self,
         series_id: str,
