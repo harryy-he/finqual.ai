@@ -1,0 +1,1 @@
+# finqual.ai EDGAR package
