@@ -49,6 +49,7 @@ class EdgarDataset:
         # Determine taxonomy and load reference data
         self.taxonomy = self._determine_taxonomy()
         self.trees = self._load_trees()
+        self.concept_map = self._build_concept_map()
 
     # ------------------------------------------------------------------ #
     #  Internal helpers
@@ -99,6 +100,14 @@ class EdgarDataset:
             df = df[df["count"] > 1]
         return df[["code", "yf", "prob"]]
 
+    def _build_concept_map(self) -> dict[str, str]:
+        """Build {XBRL_concept: canonical_metric_name} from labels."""
+        labels = self._load_labels()
+        if labels is None:
+            return {}
+        best = labels.loc[labels.groupby('code')['prob'].idxmax()]
+        return dict(zip(best['code'], best['yf']))
+
     # ------------------------------------------------------------------ #
     #  Pipeline steps
     # ------------------------------------------------------------------ #
@@ -114,42 +123,11 @@ class EdgarDataset:
             is_mapped    : True if the concept was found in the label map
         """
         df = df.copy()
-        labels = self._load_labels()
-
-        # 1. Map raw concepts to canonical 'yf' names (Metric Names)
-        # This creates a many-to-one mapping
-        df = df.merge(labels, left_on='concept', right_on='code', how='left')
-        df['is_mapped'] = df['yf'].notna()
-
-        # 2. Consensus Logic: Group by the Metric (yf) AND the reported Value
-        # We sum the 'prob' for all concepts that agree on the same value
-        consensus = df.groupby(['yf', 'val'], as_index=False).agg({
-            'prob': 'sum'
-        }).rename(columns={'prob': 'total_prob'})
-
-        # 3. Handle Ties and Pick the Winner
-        # For each Metric (yf), find the value that has the highest total_prob
-        consensus = consensus.sort_values(['yf', 'total_prob', 'val'], ascending=[True, False, False])
-        winners = consensus.drop_duplicates(subset=['yf'], keep='first')
-
-        # 4. Filter by Tolerance
-        winners = winners[winners['total_prob'] >= 0.4]
-
-        # 5. Finalize the DataFrame
-        # We rename 'yf' to 'metric' and merge back to our original list of targets
-        winners = winners.rename(columns={'yf': 'metric', 'val': 'value'})
-
-        # TODO:
-
-        # Ensure all your target line items are represented even if value is 0/NaN
-        # df_target = pd.DataFrame({'metric': target_metrics})
-        # df_final = df_target.merge(winners, on='metric', how='left')
-
-        # Fill missing values for a clean statement
-        df_final['value'] = df_final['value'].fillna(0)
-        df_final['total_prob'] = df_final['total_prob'].fillna(0)
-
-        return df_final
+        df['metric'] = df['concept'].map(self.concept_map)
+        df['is_mapped'] = df['metric'].notna()
+        # Fall back to SEC-provided label for unmapped concepts
+        df.loc[~df['is_mapped'], 'metric'] = df.loc[~df['is_mapped'], 'label']
+        return df
 
     # --- Step 2: Derive missing line items via calculation tree ---
 
