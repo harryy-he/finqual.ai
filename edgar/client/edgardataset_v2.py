@@ -110,12 +110,18 @@ class EdgarDataset:
     # ------------------------------------------------------------------ #
 
     def clean_raw_df(self, df):
+        """
+        Clean columns, sort values, and reset index
 
+        :param df: Dataframe from raw df_facts
+        :return: Clean dataframe
+        """
         df = df[['accn', 'filed', 'form', 'taxonomy', 'concept',
                  'start', 'end',
                  'unit', 'val']]
 
-        df = df.sort_values(by=["filed", "end", "start"], ascending=[False, False, False])
+        df = df.sort_values(by=["filed", "end", "start", "concept"],
+                            ascending=[False, False, False, True])
         df = df.reset_index(drop=True)
 
         return df
