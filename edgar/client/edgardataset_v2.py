@@ -503,24 +503,30 @@ class EdgarDataset:
 
         return df
 
-    def apply_standardisation(self, period_type):
+    def apply_standardisation(self, period_type: str | list[str], metrics: str | list[str] = None):
+
+        if isinstance(period_type, str):
+            period_type = [period_type]
+
+        df = self._df_facts.copy()
+        df = self.clean_raw_df(df)
+        df = self.normalise_periods(df)
+
+        df = df[(df["period_type"].isin(period_type)) & (df["is_primary_period"])]
+
+        df = self.apply_calculations(df)
+        df = self.apply_concept_mapping(df)
+
+        df = df[df['yf'].isin(metrics)]
+
+        return df
 
 
 if __name__ == '__main__':
-    import warnings
-
-    warnings.filterwarnings('ignore')
-
     edgar_ds = EdgarDataset("AMZN")
-    df_raw = edgar_ds.client.get_facts()
-
-    df_clean = edgar_ds.clean_raw_df(df_raw)
-    df_norm = edgar_ds.normalise_periods(df_clean)
-    df_period = df_norm[(df_norm["period_type"].isin(["quarterly", "instant"])) & (df_norm["is_primary_period"] == True)]
-
-    df_calc = edgar_ds.apply_calculations(df_period)
-    df_labels = edgar_ds.apply_concept_mapping(df_calc)
 
     names = ["Total Revenue", "Cost Of Revenue", "Gross Profit", "Operating Income"]
-    df = df_labels.sort_values("yf")
-    df_metrics = df_labels[df_labels['yf'].isin(names)]
+    period = "quarterly"
+
+    df_clean = edgar_ds.apply_standardisation(period, names)
+
