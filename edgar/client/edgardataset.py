@@ -96,8 +96,8 @@ class EdgarDataset:
         path = self._data_dir() / file_name
         df = pd.read_parquet(path)
         # Filter for quality: only use labels seen in > 1 filing
-        if "count" in df.columns:
-            df = df[df["count"] > 1]
+        df = df[df["count"] > 1]
+
         return df[["code", "yf", "prob"]]
 
     def _build_concept_map(self) -> dict[str, str]:
