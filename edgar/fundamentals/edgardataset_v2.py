@@ -370,7 +370,7 @@ class EdgarDataset:
         # --- F. Final Sort and Cleanup ---
 
         df = df.drop_duplicates(subset=['accn', 'concept', 'end', 'val'])
-        df = df.sort_values(['filed', 'end'], ascending=[False, False]).reset_index(drop=True)
+        df = df.sort_values(['concept', 'filed', 'end'], ascending=[True, False, False]).reset_index(drop=True)
 
         return df
 
@@ -502,6 +502,44 @@ class EdgarDataset:
 
         return df
 
+    def apply_confidence_scoring(self, df: pd.DataFrame):
+
+        df = df.copy()
+
+        df["confidence"] = df["prob"] * (
+            df["derived_label"].str.contains("Tree Derived", na=False).map(
+                {True: 0.5, False: 1.0})
+        )
+
+        # ---
+
+        # 1. aggregate identical (start, end, yf, val)
+        df_agg = (
+            df.groupby(["filed", "end", "yf", "val"], dropna=False)
+            .agg(total_confidence=("confidence", "sum"))
+            .reset_index()
+        )
+
+        # 2. sort like your Polars pipeline
+        df_agg = df_agg.sort_values(
+            ["filed", "yf", "total_confidence", "val"],
+            ascending=[True, True, False, False]
+        )
+
+        # 3. stable tie-breaker like row_num
+        df_agg["row_num"] = range(len(df_agg))
+
+        # 4. keep best per yf (within each period implicitly)
+        df_agg = (
+            df_agg.sort_values(["filed", "yf", "total_confidence", "row_num"],
+            ascending=[True, True, False, True])
+            .drop_duplicates(subset=["end", "yf"], keep="first")
+            .drop(columns=["row_num", "total_confidence"])
+            .reset_index(drop=True)
+        )
+
+        return df_agg
+
     def apply_standardisation(self, period_type: str | list[str], metrics: str | list[str] = None):
 
         if isinstance(period_type, str):
@@ -514,17 +552,56 @@ class EdgarDataset:
         df = df[(df["period_type"].isin(period_type)) & (df["is_primary_period"])]
 
         df = self.apply_calculations(df)
-        df = self.apply_concept_mapping(df)
+        df = self.apply_concept_mapping(df).sort_values("concept")
 
-        df = df[df['yf'].isin(metrics)]
+        df = df[df['yf'].isin(metrics)].sort_values("yf")
+
+        df = self.apply_confidence_scoring(df)
+
+        df = df.sort_values(by=["end"], ascending=False)
+        df["end"] = pd.to_datetime(df["end"]).dt.strftime("%Y-%m-%d")
+        df["filed"] = pd.to_datetime(df["filed"]).dt.strftime("%Y-%m-%d")
 
         return df
+
+    def get_income(self, period_type: str | list[str]):
+
+        if isinstance(period_type, str):
+            period_type = [period_type]
+
+        metrics = [
+            'Total Revenue', 'Cost Of Revenue', 'Gross Profit',
+            'Selling General And Administration', 'Research And Development',
+            'Other Operating Income Expense', 'Operating Income',
+            "Interest Expense", 'Other Non Operating Income Expense', 'Pretax Income',
+            'Tax Provision', 'Net Income',
+        ]
+
+        df = self.apply_standardisation(period_type, metrics)
+
+        # ---
+
+        df_pivot = (
+            df.pivot_table(
+                index="yf",
+                columns="end",
+                values="val",
+                aggfunc="first"  # or "sum" if duplicates exist
+            )
+        )
+
+        # enforce row order
+        df_pivot = df_pivot.reindex(metrics)
+
+        # optional: sort columns (end dates)
+        df_pivot = df_pivot.sort_index(axis=1)
+
+        return df_pivot
 
 
 if __name__ == '__main__':
     edgar_ds = EdgarDataset("AMZN")
 
-    names = ["Total Revenue", "Cost Of Revenue", "Gross Profit", "Operating Income"]
     period = "quarterly"
 
-    df_clean = edgar_ds.apply_standardisation(period, names)
+    df_clean = edgar_ds.get_income(period)
