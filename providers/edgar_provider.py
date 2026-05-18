@@ -5,6 +5,7 @@ import pandas as pd
 import requests
 
 from providers.base_provider import BaseProvider
+from edgar.fundamentals.edgardataset_v2 import EdgarDataset
 
 
 class EdgarProvider(BaseProvider):
@@ -15,59 +16,10 @@ class EdgarProvider(BaseProvider):
     enabling vintage-consistent analysis of financial statements.
     """
 
-    def __init__(self, user_agent: str | None = None):
-        self.user_agent = user_agent or "Your Name (your@email.com)"
-        self.headers = {
-            "Accept": "application/json, text/plain, */*",
-            "User-Agent": self.user_agent,
-        }
-        self._cik_cache: dict = {}
+    def __init__(self, identifier: str):
 
-    def _resolve_ticker_to_cik(self, identifier: str) -> str:
-        """
-        Resolve stock ticker or CIK to 10-digit padded CIK.
-        """
-        identifier = str(identifier).casefold().lstrip('0')
-        
-        # Check cache first
-        if identifier in self._cik_cache:
-            return self._cik_cache[identifier]
-        
-        # Try ticker.txt
-        url = "https://www.sec.gov/include/ticker.txt"
-        response = requests.get(url, headers=self.headers, timeout=10)
-        response.raise_for_status()
-        
-        import io
-        df = pd.read_csv(
-            io.StringIO(response.text), 
-            sep='\t', 
-            names=['ticker', 'cik'], 
-            dtype=str
-        )
-        
-        mask = (df['ticker'].str.casefold() == identifier) | (df['cik'] == identifier)
-        match = df[mask]
-        
-        if match.empty:
-            # Try company_tickers_exchange.json as fallback
-            url = "https://www.sec.gov/files/company_tickers_exchange.json"
-            response = requests.get(url, headers=self.headers, timeout=10)
-            response.raise_for_status()
-            data = response.json()
-            
-            df = pd.DataFrame(data['data'], columns=data['fields'])
-            df['cik'] = df['cik'].astype(str)
-            
-            mask = (df['ticker'].str.casefold() == identifier) | (df['cik'] == identifier)
-            match = df[mask]
-        
-        if match.empty:
-            raise ValueError(f"No CIK found for {identifier} in SEC records.")
-        
-        cik = str(match.iloc[0]['cik']).zfill(10)
-        self._cik_cache[identifier] = cik
-        return cik
+        self.identifier = identifier
+        self.client = EdgarDataset(identifier)
 
     def fetch_vintages(self, series_id: str, start_date: str) -> pd.DataFrame:
         """
@@ -85,51 +37,9 @@ class EdgarProvider(BaseProvider):
                 - 'realtime_end' (datetime64): When this specific value was superseded
                 - 'value' (float64): The actual numeric observation.
         """
-        # Parse series_id: format is TICKER:CONCEPT:UNIT
-        parts = series_id.split(':')
-        if len(parts) < 3:
-            raise ValueError(
-                "series_id must be in format 'TICKER:CONCEPT:UNIT' "
-                "(e.g., 'AAPL:NetIncomeLoss:USD')"
-            )
-        
-        ticker, concept, unit = parts[0], parts[1], parts[2]
-        
-        # Resolve CIK
-        cik = self._resolve_ticker_to_cik(ticker)
-        
-        # Fetch company facts
-        url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
-        response = requests.get(url, headers=self.headers, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        
-        # Find the concept and unit
-        facts = data.get('facts', {})
-        
-        # Try different taxonomies
-        for taxonomy in ['us-gaap', 'dei', 'ifrs']:
-            if taxonomy not in facts:
-                continue
-            if concept not in facts[taxonomy]:
-                continue
-            
-            concept_data = facts[taxonomy][concept]
-            units = concept_data.get('units', {})
-            
-            if unit not in units:
-                # Try to find any matching unit
-                if not units:
-                    continue
-                unit = list(units.keys())[0]
-            
-            datapoints = units.get(unit, [])
-            break
-        else:
-            raise ValueError(f"Concept '{concept}' with unit '{unit}' not found for {ticker}")
-        
+
         # Convert to DataFrame
-        df = pd.DataFrame(datapoints)
+        df = self.client.apply_standardisation("quarterly", series_id)
         
         if df.empty:
             return pd.DataFrame(columns=['date', 'realtime_start', 'realtime_end', 'value'])
@@ -222,3 +132,8 @@ class EdgarProvider(BaseProvider):
             'cik': cik,
             'taxonomy': 'us-gaap'  # Simplified
         }
+
+
+if __name__ == '__main__':
+
+    df = EdgarProvider("AMZN").fetch_vintages("Total Revenue", "2025-12-31")
