@@ -154,12 +154,25 @@ class InsiderDataset:
 
         return pd.concat(results,ignore_index=True) if results else pd.DataFrame()
 
-    def insider_flow_by_date(self, df: pd.DataFrame) -> pd.DataFrame:
+    def insider_flow_by_date(self, start_date, role_filter = None, transaction_filter = None) -> pd.DataFrame:
         """
         Compute net insider buying/selling per transaction Date.
         """
 
-        df = self.apply_signals(df).copy()
+        df = self.get_insider_form_period(start_date).copy()
+
+        # --- Filtering
+
+        if transaction_filter is not None:
+            if isinstance(transaction_filter, str):
+                transaction_filter = [transaction_filter]
+
+            df = df[df["TransactionCode"].isin(transaction_filter)]
+
+        if role_filter is not None:
+            df = df[df[role_filter] == True]
+
+        # --- Computing
 
         df["signed_shares"] = df["Shares"] * df["Direction"]
         df["value"] = df["Shares"] * df["TransactionPrice"]
@@ -168,7 +181,7 @@ class InsiderDataset:
         df["buy_shares"] = df["Shares"].where(df["Direction"] > 0, 0)
         df["sell_shares"] = df["Shares"].where(df["Direction"] < 0, 0)
 
-        out = df.groupby("Date", as_index=False).agg(
+        df_agg = df.groupby("Date", as_index=False).agg(
             buys=("buy_shares", "sum"),
             sells=("sell_shares", "sum"),
             net_shares=("signed_shares", "sum"),
@@ -179,7 +192,7 @@ class InsiderDataset:
             director_activity=("Director", "sum"),
         )
 
-        return out.sort_values("Date")
+        return df_agg.sort_values("Date")
 
 
 if __name__ == "__main__":
@@ -202,4 +215,8 @@ if __name__ == "__main__":
         print(df_trans.head())
 
     df_concat = insider.get_insider_form_period("2024-12-31")
-    df_test = insider.insider_flow_by_date(df_concat)
+
+    transaction_filter = ["Open market purchase", "Open market sale"]
+    role_filter = "CSuite"
+
+    df_test = insider.insider_flow_by_date("2024-12-31", role_filter, transaction_filter)
