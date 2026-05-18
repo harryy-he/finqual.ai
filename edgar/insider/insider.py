@@ -7,7 +7,7 @@ Wraps EdgarClient to provide Form 4 filing metadata and transaction parsing.
 from __future__ import annotations
 
 import pandas as pd
-from ratelimit import limits
+from ratelimit import limits, sleep_and_retry
 
 from edgar.client.edgarclient import EdgarClient
 from edgar.insider.insider_parser import retrieve_form_4
@@ -70,6 +70,7 @@ class InsiderDataset:
 
         return df
 
+    @sleep_and_retry
     @limits(calls=10, period=1)
     def get_insider_form(self, accession_number: str) -> pd.DataFrame:
         """
@@ -192,6 +193,8 @@ class InsiderDataset:
             csuite_activity=("CSuite", "sum"),
             officer_activity=("Officer", "sum"),
             director_activity=("Director", "sum"),
+            filingDate=("filingDate", "first"),
+            reportDate=("reportDate", "first"),
         )
 
         return df_agg.sort_values("Date")
