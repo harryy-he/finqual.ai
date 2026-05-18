@@ -7,6 +7,7 @@ Wraps EdgarClient to provide Form 4 filing metadata and transaction parsing.
 from __future__ import annotations
 
 import pandas as pd
+from ratelimit import limits
 
 from edgar.client.edgarclient import EdgarClient
 from edgar.insider.insider_parser import retrieve_form_4
@@ -69,6 +70,7 @@ class InsiderDataset:
 
         return df
 
+    @limits(calls=10, period=1)
     def get_insider_form(self, accession_number: str) -> pd.DataFrame:
         """
         Retrieve and normalize a single Form 4 filing by accession number.
