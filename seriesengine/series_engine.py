@@ -127,88 +127,6 @@ class SeriesEngine:
             pit_date_col="release_date",
         )
 
-    # TODO: can take in multiple series_id
-    def get_daily_series(
-        self,
-        series_id: str,
-        start_date: str,
-        as_of_date: str | None = None,
-        label: str | None = None,
-        provider: BaseProvider | None = None,
-    ) -> PITDataFrame:
-        """
-        Build a daily point-in-time series from release events.
-        
-        V2 change: uses get_release_events() (all revisions) as the data source,
-        building each daily observation from the latest known release event.
-        
-        Parameters:
-            series_id: The data series identifier
-            start_date: Start date for the daily series
-            as_of_date: Optional as-of date to freeze the vintage universe
-            label: Optional display label
-            provider: Data provider instance
-            
-        Returns:
-            PITDataFrame with columns: series_id, date, reference_period, value
-        """
-        p = self._provider_or_raise(provider)
-        
-        # Get all release events (all revisions) with buffered history
-        buffered_start = self._buffered_start(start_date)
-        df_events = self.get_release_events(
-            series_id=series_id,
-            start_date=buffered_start,
-            as_of_date=as_of_date,
-            first_release_only=False,
-            provider=p,
-        )
-        
-        if df_events.empty:
-            return PITDataFrame(pit_date_col="date")
-        
-        # Standardise types for merge_asof
-        df_events["release_date"] = pd.to_datetime(df_events["release_date"]).dt.normalize()
-        df_events["reference_period"] = pd.to_datetime(df_events["reference_period"]).dt.normalize()
-        df_events["actual_value"] = pd.to_numeric(df_events["actual_value"], errors="coerce")
-        
-        # Create the daily timeline
-        end_dt = pd.Timestamp.now(tz=timezone.utc).replace(tzinfo=None).normalize()
-        start_dt = pd.to_datetime(start_date).normalize()
-        
-        timeline = pd.DataFrame({
-            "date_idx": pd.date_range(start=start_dt, end=end_dt, freq="D")
-        })
-        
-        # For each calendar day, find the latest vintage where release_date <= calendar_date
-        # Sorting by release_date for merge_asof
-        df_events_sorted = df_events.sort_values("release_date")
-        
-        daily = pd.merge_asof(
-            timeline,
-            df_events_sorted,
-            left_on="date_idx",
-            right_on="release_date",
-            direction="backward",
-        )
-        
-        # Format output
-        col_name = label if label else series_id
-        daily["series_id"] = col_name
-        
-        daily = daily.rename(columns={
-            "date_idx": "date",
-            "actual_value": "value"
-        })
-        
-        # Format dates as strings
-        daily["date"] = daily["date"].dt.strftime("%Y-%m-%d")
-        daily["reference_period"] = pd.to_datetime(daily["reference_period"]).dt.strftime("%Y-%m-%d")
-        
-        daily = daily[["series_id", "date", "reference_period", "value"]].reset_index(drop=True)
-        
-        return PITDataFrame(daily, pit_date_col="date")
-
     def get_growth(
         self,
         series_id: str,
@@ -535,7 +453,7 @@ if __name__ == "__main__":
 
     fred_key = "79bd13604bbe0db51d65ce6dfdca87fb"
     provider = FredProvider(fred_key)
-    engine = SeriesEngineV2(provider=provider)
+    engine = SeriesEngine(provider=provider)
 
     series_id = "A191RL1Q225SBEA"  # Real GDP
     start_date = "2024-01-01"
@@ -552,28 +470,21 @@ if __name__ == "__main__":
     print(pit_release.head(10).to_string(index=False))
     print(f"... ({len(pit_release)} rows)")
 
-    print("\n2. get_daily_series() -> .to_pit_series()")
-    print("-" * 40)
-    df_daily = engine.get_daily_series(series_id, start_date)
-    pit_daily = engine.get_daily_series(series_id, start_date).to_pit_series(value_col="value")
-    print(pit_daily.head(10).to_string(index=False))
-    print(f"... ({len(pit_daily)} rows)")
-
-    print("\n3. get_growth() -> .to_pit_series()")
+    print("\n2. get_growth() -> .to_pit_series()")
     print("-" * 40)
     df_growth = engine.get_growth(series_id, start_date)
     pit_growth = engine.get_growth(series_id, start_date).to_pit_series()
     print(pit_growth.head(10).to_string(index=False))
     print(f"... ({len(pit_growth)} rows)")
 
-    print("\n4. get_revisions() -> .to_pit_series() (z_score)")
+    print("\n3. get_revisions() -> .to_pit_series() (z_score)")
     print("-" * 40)
     df_revis = engine.get_revisions(series_id, start_date)
     pit_revis = engine.get_revisions(series_id, start_date).to_pit_series(value_col="revision_z_score")
     print(pit_revis.head(10).to_string(index=False))
     print(f"... ({len(pit_revis)} rows)")
 
-    print("\n5. get_stats() -> .to_pit_series() (z_score)")
+    print("\n4. get_stats() -> .to_pit_series() (z_score)")
     print("-" * 40)
     df_stats = engine.get_stats(series_id, start_date).to_pit_series(value_col="z_score")
     pit_stats = engine.get_stats(series_id, start_date).to_pit_series(value_col="z_score")
