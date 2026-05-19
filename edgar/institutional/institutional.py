@@ -30,7 +30,7 @@ class InstitutionalDataset:
     Interface for interacting with SEC EDGAR Form 13F-HR (institutional holdings).
     """
 
-    def __init__(self, identifier: str):
+    def __init__(self, cik_code: str):
         """
         Initialize the institutional holdings dataset client.
 
@@ -39,9 +39,9 @@ class InstitutionalDataset:
         identifier : str
             Stock ticker (e.g., "AAPL") or CIK (e.g., "0000320193").
         """
-        self.client = EdgarClient(identifier)
-        self.cik = self.client.identity["cik"]
-        self.ticker = self.client.identity.get("ticker", identifier)
+        self.client = EdgarClient("AAPL")
+        self.client.identity['cik'] = int(cik_code)
+        self.cik = str(int(cik_code)).zfill(10)
         self.headers = SEC_HEADERS
 
         # OpenFIGI client for CUSIP → ticker mapping
@@ -241,7 +241,7 @@ class InstitutionalDataset:
 
 if __name__ == "__main__":
 
-    inst = InstitutionalDataset("BRK-B")
+    inst = InstitutionalDataset("0001336528")
 
     # Get Form 13F filings
     df_filings = inst.get_13f_filings()

@@ -1,0 +1,26 @@
+add methods for institutional holdings:
+
+for a given 13-f filer, what is the change in portfolio weight for a given ticker
+
+TOP_13F_FILERS = [
+    "0001067983",  # Berkshire Hathaway
+    "0001336528",  # Pershing Square Capital Management
+    "0001649339",  # Scion Asset Management
+    "0001350694",  # Bridgewater Associates
+    "0001006438",  # Appaloosa Management
+    "0001040273",  # Third Point
+    "0001167483",  # Tiger Global Management
+    "0001456346",  # Coatue Management
+    "0001536414",  # Duquesne Family Office
+    "0001029160",  # Soros Fund Management
+    "0001079114",  # Greenlight Capital
+    "0001037389",  # Renaissance Technologies
+    "0001009207",  # D. E. Shaw
+    "0001179392",  # Two Sigma Investments
+    "0001423053",  # Citadel Advisors
+    "0001273087",  # Millennium Management
+    "0001603466",  # Point72 Asset Management
+    "0001103804",  # Viking Global Investors
+    "0001061165",  # Lone Pine Capital
+    "0001061768",  # Baupost Group
+]
