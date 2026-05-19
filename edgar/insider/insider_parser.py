@@ -19,34 +19,34 @@ import requests
 # ------------------------------------------------------------------ #
 
 TRANSACTION_CODES = {
-    "P": "Open market purchase",
-    "S": "Open market sale",
-    "A": "Grant or award from issuer",
-    "D": "Disposition to issuer",
-    "F": "Tax/exercise payment with shares",
-    "I": "Discretionary trustee transaction",
-    "M": "Option/derivative exercise or conversion",
-    "X": "Option exercise (exempt/cashless)",
-    "G": "Gift",
-    "L": "Small acquisition",
-    "W": "Inheritance",
-    "Z": "Voting trust transaction",
-    "J": "Other adjustment",
-    "K": "Equity swap/hedge",
-    "O": "Out-of-money derivative exercise",
-    "U": "Tender of shares",
-    "V": "Voluntary report",
-    "Y": "Other exempt transaction",
+    "P": "P",  # Open market purchase
+    "S": "S",  # Open market sale
+    "A": "A",  # Grant or award from issuer
+    "D": "D",  # Disposition to issuer
+    "F": "F",  # Tax/exercise payment with shares
+    "I": "I",  # Discretionary trustee transaction
+    "M": "M",  # Option/derivative exercise or conversion
+    "X": "X",  # Option exercise (exempt/cashless)
+    "G": "G",  # Gift
+    "L": "L",  # Small acquisition
+    "W": "W",  # Inheritance
+    "Z": "Z",  # Voting trust transaction
+    "J": "J",  # Other adjustment
+    "K": "K",  # Equity swap/hedge
+    "O": "O",  # Out-of-money derivative exercise
+    "U": "U",  # Tender of shares
+    "V": "V",  # Voluntary report
+    "Y": "Y",  # Other exempt transaction
 }
 
 ACQUISITION_CODES = {
-    "A": "Acquisition",
-    "D": "Disposal",
+    "A": "A",
+    "D": "D",
 }
 
 OWNERSHIP_MAP = {
-    "D": "Direct ownership",
-    "I": "Indirect ownership",
+    "D": "D",
+    "I": "I",
 }
 
 # Keywords that escalate an "Officer" reporter to "C-Suite" within extract_roles.

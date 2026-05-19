@@ -103,8 +103,10 @@ class InsiderDataset:
 
         return df_form4
 
-    def apply_signals(self, df: pd.DataFrame):
-
+    def apply_cleaning(self, df: pd.DataFrame):
+        """
+        Cleans up an insider form into datetime, numerical shares etc
+        """
         df = df.copy()
 
         # --- Cleaning
@@ -114,12 +116,12 @@ class InsiderDataset:
         df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
         df = df[df["Shares"].notna() & df["Date"].notna()]
 
-        df["Direction"] = df["AcquisitionDisposal"].map({
-            "Acquisition": 1,
-            "Disposal": -1
-        })
-
-        df["Direction"] = df["Direction"].fillna(0)
+        # df["Direction"] = df["AcquisitionDisposal"].map({
+        #     "Acquisition": 1,
+        #     "Disposal": -1
+        # })
+        #
+        # df["Direction"] = df["Direction"].fillna(0)
 
         return df
 
@@ -150,7 +152,7 @@ class InsiderDataset:
         for acc in df["accessionNumber"].unique():
             try:
                 df_raw = self.get_insider_form(acc)
-                df_clean = self.apply_signals(df_raw)
+                df_clean = self.apply_cleaning(df_raw)
                 results.append(df_clean)
             except Exception as e:
                 print(f"[skip] {acc}: {type(e).__name__}: {e}")
@@ -193,8 +195,8 @@ class InsiderDataset:
             csuite_activity=("CSuite", "sum"),
             officer_activity=("Officer", "sum"),
             director_activity=("Director", "sum"),
-            filingDate=("filingDate", "first"),
-            reportDate=("reportDate", "first"),
+            filingDate=("filingDate", "first"),     # realtimeStart
+            reportDate=("reportDate", "first"),     # date
         )
 
         return df_agg.sort_values("Date")
