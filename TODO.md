@@ -24,3 +24,7 @@ TOP_13F_FILERS = [
     "0001061165",  # Lone Pine Capital
     "0001061768",  # Baupost Group
 ]
+
+# Edge cases:
+
+# 0001336528 had an amendment in 2024-12-31, check that this is accounted for
