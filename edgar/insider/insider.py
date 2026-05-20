@@ -116,13 +116,6 @@ class InsiderDataset:
         df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
         df = df[df["Shares"].notna() & df["Date"].notna()]
 
-        # df["Direction"] = df["AcquisitionDisposal"].map({
-        #     "Acquisition": 1,
-        #     "Disposal": -1
-        # })
-        #
-        # df["Direction"] = df["Direction"].fillna(0)
-
         return df
 
     def get_insider_form_period(self, start_date: str) -> pd.DataFrame:
@@ -226,4 +219,4 @@ if __name__ == "__main__":
     transaction_filter = ["Open market purchase", "Open market sale"]
     role_filter = "CSuite"
 
-    df_test = insider.insider_flow_by_date("2024-12-31", role_filter, transaction_filter)
+    # df_test = insider.insider_flow_by_date("2024-12-31", role_filter, transaction_filter)
