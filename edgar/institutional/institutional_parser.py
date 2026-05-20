@@ -118,6 +118,152 @@ def retrieve_form_13f(xml_url: str, headers: Mapping[str, str] = None) -> pd.Dat
     df = pd.DataFrame(rows)
     return df[list(_OUTPUT_COLUMNS[:7])]  # Return without filing metadata columns
 
+def retrieve_form_13f_metadata(
+    xml_url: str,
+    headers: Mapping[str, str] = None,
+) -> dict:
+    """
+    Download and parse Form 13F submission metadata XML.
+
+    Parameters
+    ----------
+    xml_url : str
+        URL pointing to the Form 13F primary XML document
+        (typically primary_doc.xml).
+
+    headers : Mapping[str, str], optional
+        HTTP headers. If None, uses default SEC headers.
+
+    Returns
+    -------
+    dict
+        Parsed filing metadata including amendment information.
+    """
+
+    if headers is None:
+        headers = SEC_HEADERS
+
+    root = _safe_get_xml(xml_url, headers)
+
+    ns = {
+        "ns": "http://www.sec.gov/edgar/thirteenffiler",
+        "com": "http://www.sec.gov/edgar/common",
+    }
+
+    def txt(path: str) -> str | None:
+        elem = root.find(path, ns)
+        return elem.text.strip() if elem is not None and elem.text else None
+
+    # ---------------------------------------------------------
+    # Basic filing metadata
+    # ---------------------------------------------------------
+    metadata = {
+        "SubmissionType": txt(".//ns:submissionType"),
+        "CIK": txt(".//ns:filer/ns:credentials/ns:cik"),
+        "PeriodOfReport": txt(".//ns:periodOfReport"),
+        "ReportCalendarOrQuarter": txt(".//ns:reportCalendarOrQuarter"),
+    }
+
+    # ---------------------------------------------------------
+    # Amendment metadata
+    # ---------------------------------------------------------
+    is_amendment = txt(".//ns:isAmendment")
+
+    metadata.update(
+        {
+            "IsAmendment": (
+                is_amendment.lower() == "true"
+                if is_amendment
+                else False
+            ),
+            "AmendmentNumber": txt(".//ns:amendmentNo"),
+            "AmendmentType": txt(
+                ".//ns:amendmentInfo/ns:amendmentType"
+            ),
+        }
+    )
+
+    # ---------------------------------------------------------
+    # Filing manager
+    # ---------------------------------------------------------
+    metadata.update(
+        {
+            "ManagerName": txt(".//ns:filingManager/ns:name"),
+            "ReportType": txt(".//ns:reportType"),
+            "Form13FFileNumber": txt(".//ns:form13FFileNumber"),
+        }
+    )
+
+    # ---------------------------------------------------------
+    # Summary statistics
+    # ---------------------------------------------------------
+    table_entries = txt(".//ns:tableEntryTotal")
+    table_value = txt(".//ns:tableValueTotal")
+    included_mgrs = txt(".//ns:otherIncludedManagersCount")
+
+    metadata.update(
+        {
+            "TableEntryTotal": (
+                int(table_entries)
+                if table_entries
+                else None
+            ),
+            "TableValueTotal": (
+                float(table_value)
+                if table_value
+                else None
+            ),
+            "OtherIncludedManagersCount": (
+                int(included_mgrs)
+                if included_mgrs
+                else None
+            ),
+            "IsConfidentialOmitted": (
+                txt(".//ns:isConfidentialOmitted") == "true"
+            ),
+        }
+    )
+
+    # ---------------------------------------------------------
+    # Additional amendment explanation
+    # ---------------------------------------------------------
+    metadata["AdditionalInformation"] = txt(
+        ".//ns:additionalInformation"
+    )
+
+    # ---------------------------------------------------------
+    # Included managers
+    # ---------------------------------------------------------
+    other_managers = []
+
+    for mgr in root.findall(".//ns:otherManagers2Info/ns:otherManager2", ns):
+
+        other_managers.append(
+            {"SequenceNumber": txt(".//ns:sequenceNumber"),
+                "CIK": (mgr.find(".//ns:otherManager/ns:cik", ns).text
+                    if mgr.find(".//ns:otherManager/ns:cik", ns)
+                    is not None
+                    else None
+                ),
+                "Name": (
+                    mgr.find(".//ns:otherManager/ns:name", ns).text
+                    if mgr.find(".//ns:otherManager/ns:name", ns)
+                    is not None
+                    else None
+                ),
+                "Form13FFileNumber": (
+                    mgr.find(".//ns:otherManager/ns:form13FFileNumber", ns).text
+                    if mgr.find(".//ns:otherManager/ns:form13FFileNumber", ns)
+                    is not None
+                    else None
+                ),
+            }
+        )
+
+    metadata["OtherManagers"] = other_managers
+
+    return metadata
+
 
 def aggregate_holdings(df: pd.DataFrame) -> pd.DataFrame:
     """

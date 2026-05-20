@@ -13,6 +13,7 @@ from ratelimit import limits, sleep_and_retry
 from edgar.client.edgarclient import EdgarClient
 from edgar.institutional.institutional_parser import (
     retrieve_form_13f,
+    retrieve_form_13f_metadata,
     aggregate_holdings,
 )
 from openfigi.openfigi import OpenFIGIClient
@@ -128,9 +129,57 @@ class InstitutionalDataset:
         df_13f["reportDate"] = report_date
         df_13f["accessionNumber"] = accession_number
 
-        df_13f = aggregate_holdings(df_13f)
-
         return df_13f
+
+    @sleep_and_retry
+    @limits(calls=10, period=1)
+    def get_13f_metadata(self, accession_number: str) -> pd.DataFrame:
+        """
+        Retrieve and normalize a single Form 13F filing by accession number.
+
+        Parameters
+        ----------
+        accession_number : str
+            The accession number to process.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Parsed Form 13F holdings.
+        """
+        row = self.df_13f_filings[self.df_13f_filings["accessionNumber"] == accession_number]
+        if row.empty:
+            raise ValueError(f"Accession {accession_number} not found.")
+
+        base_url = row["URL"].iloc[0]
+
+        # First, fetch the index.json to find the infoTable XML
+        index_url = base_url + "/index.json"
+        response = requests.get(index_url, headers=self.headers, timeout=30)
+        response.raise_for_status()
+
+        files = response.json()["directory"]["item"]
+
+        # Pick the holdings XML (anything except primary_doc.xml)
+        xml_files = [
+            f["name"]
+            for f in files
+            if f["name"].lower().endswith(".xml") and f["name"].lower() == "primary_doc.xml"
+        ]
+
+        if not xml_files:
+            raise ValueError(f"No holdings XML found for accession {accession_number}")
+
+        info_xml_url = base_url + f"/{xml_files[0]}"
+        dict_13f = retrieve_form_13f_metadata(info_xml_url, self.headers)
+
+        return dict_13f
+
+    def get_amendment_type(self, accession_number: str):
+        """
+        Returns None, RESTATEMENT or NEW HOLDINGS
+        """
+        return self.get_13f_metadata(accession_number)["AmendmentType"]
 
     def get_holdings_history(self, start_date: str) -> pd.DataFrame:
         """
@@ -176,7 +225,60 @@ class InstitutionalDataset:
 
         df_hist = pd.concat(results, ignore_index=True) if results else pd.DataFrame()
 
-        return df_hist.sort_values(by=["filingDate", "TotalValue_USD"], ascending=[False, False])
+        # --- Amendment aware portfolio snapshots
+
+        snapshots = []
+
+        for report_date, grp_report in df_hist.groupby("reportDate"):
+
+            grp_report = grp_report.copy()
+            grp_report["filingDate"] = pd.to_datetime(grp_report["filingDate"])
+
+            filing_dates = (grp_report["filingDate"].drop_duplicates().sort_values())
+
+            for version_num, filing_date in enumerate(filing_dates, start=1):
+
+                # subset up to current filing
+                df_version_raw = grp_report[grp_report["filingDate"] <= filing_date].copy()
+
+                # --------------------------------------------
+                # detect amendment type for latest filing
+                # --------------------------------------------
+                latest_acc = grp_report.loc[grp_report["filingDate"] == filing_date, "accessionNumber"].iloc[0]
+
+                amendment_type = self.get_amendment_type(latest_acc)
+
+                # normalize
+                if amendment_type is None:
+                    amendment_type = "NEW_HOLDINGS"
+
+                # --------------------------------------------
+                # apply correct reconstruction logic
+                # --------------------------------------------
+
+                if amendment_type == "RESTATEMENT":
+                    df_version_raw = grp_report[grp_report["filingDate"] == filing_date].copy()
+
+                elif amendment_type == "NEW_HOLDINGS":
+                    df_version_raw = df_version_raw
+
+                else:
+                    df_version_raw = df_version_raw
+
+                # aggregate holdings
+                df_version = aggregate_holdings(df_version_raw)
+
+                # metadata
+                df_version["reportDate"] = report_date
+                df_version["filingDate"] = filing_date
+                df_version["version"] = version_num
+                df_version["amendmentType"] = amendment_type
+
+                snapshots.append(df_version)
+
+        df_hist = pd.concat(snapshots, ignore_index=True).sort_values(by=["reportDate", "version", "TotalValue_USD"], ascending=[False, False, False])
+
+        return df_hist
 
     def add_ticker(self, df: pd.DataFrame) -> pd.DataFrame:
         """
@@ -241,7 +343,8 @@ class InstitutionalDataset:
 
 if __name__ == "__main__":
 
-    inst = InstitutionalDataset("0001336528")
+    inst = InstitutionalDataset("0001336528")   # Pershing
+    #inst = InstitutionalDataset("0000312069")   # Barclays
 
     # Get Form 13F filings
     df_filings = inst.get_13f_filings()
@@ -251,7 +354,10 @@ if __name__ == "__main__":
         accession = df_filings["accessionNumber"].iloc[0]
         df_holdings = inst.get_13f_form(accession)
 
-    startdate = "2024-12-31"
+    startdate = "2020-12-31"
 
     df_hold_hist = inst.get_holdings_history(startdate)
     df_hold_hist = inst.add_ticker(df_hold_hist)
+
+    metadata = inst.get_13f_metadata(accession)
+
