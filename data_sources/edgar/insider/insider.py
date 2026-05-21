@@ -9,8 +9,8 @@ from __future__ import annotations
 import pandas as pd
 from ratelimit import limits, sleep_and_retry
 
-from edgar.client.edgarclient import EdgarClient
-from edgar.insider.insider_parser import retrieve_form_4
+from data_sources.edgar.client.edgarclient import EdgarClient
+from data_sources.edgar.insider.insider_parser import retrieve_form_4
 
 # Default headers for SEC requests
 SEC_HEADERS = {

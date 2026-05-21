@@ -10,13 +10,13 @@ import pandas as pd
 import requests
 from ratelimit import limits, sleep_and_retry
 
-from edgar.client.edgarclient import EdgarClient
-from edgar.institutional.institutional_parser import (
+from data_sources.edgar.client.edgarclient import EdgarClient
+from data_sources.edgar.institutional.institutional_parser import (
     retrieve_form_13f,
     retrieve_form_13f_metadata,
     aggregate_holdings,
 )
-from openfigi.openfigi import OpenFIGIClient
+from data_sources.openfigi.openfigi import OpenFIGIClient
 
 # Default headers for SEC requests
 SEC_HEADERS = {
@@ -327,7 +327,7 @@ class InstitutionalDataset:
 
                 for _, row in missing.iterrows():
                     print(
-                        f"{row.get('NameOfIssuer', {row.get("Issuer")})} | "
+                        f"{row.get('NameOfIssuer', row.get('Issuer'))} | "
                         f"CUSIP={row.get('CUSIP')}"
                     )
 

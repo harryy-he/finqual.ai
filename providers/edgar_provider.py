@@ -5,7 +5,7 @@ import pandas as pd
 import requests
 
 from providers.base_provider import BaseProvider
-from edgar.fundamentals.edgardataset_v2 import EdgarDataset
+from data_sources.edgar.fundamentals.edgardataset_v2 import EdgarDataset
 
 
 class EdgarProvider(BaseProvider):

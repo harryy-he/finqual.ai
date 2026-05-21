@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
-from edgar.client.edgarclient import EdgarClient
-from edgar.fundamentals.nodes.node_tree import NodeTree
-from edgar.fundamentals.nodes.node import Node
+from data_sources.edgar.client.edgarclient import EdgarClient
+from data_sources.edgar.fundamentals.nodes.node_tree import NodeTree
+from data_sources.edgar.fundamentals.nodes.node import Node
 import json
 
 
