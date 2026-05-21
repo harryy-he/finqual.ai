@@ -600,7 +600,7 @@ class EdgarDataset:
 
 
 if __name__ == '__main__':
-    edgar_ds = EdgarDataset("AMZN")
+    edgar_ds = EdgarDataset("MSTR")
 
     period = "quarterly"
 

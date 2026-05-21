@@ -148,6 +148,7 @@ class FundamentalsV2:
 
         # Initialize the mapped taxonomy dictionary
         mapped_files = {
+            "base_url": directory_url,
             "data": None,
             "calculation": None,
             "presentation": None,

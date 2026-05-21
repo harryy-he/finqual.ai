@@ -174,3 +174,9 @@ if __name__ == "__main__":
 
     print("--- Checking Translated Member Labels ---")
     iphone_check = df_facts[df_facts['member'] == 'IPhoneMember']
+
+    from gemini.gemini_api import GeminiAPI
+
+    test = GeminiAPI().prompt(f"You are a financial parser for financial statements"
+                              f"for SEC filings. Parse {df_facts.head(5).to_json()} into standardised"
+                              f"line items.", False)
