@@ -16,8 +16,9 @@ from ratelimit import limits, sleep_and_retry
 from pathlib import Path
 
 from data_sources.edgar.client.edgarclient import EdgarClient
+
 # Import your dynamic XBRL parser from the local directory
-from .fundamentals_parser import XBRLParser
+from fundamentals_parser import XBRLParser
 
 # Path to GAAP labels mapping (relative to fundamentals_v2)
 _GAAP_LABELS_PATH = Path(__file__).parent.parent / "fundamentals" / "data" / "gaap_labels.parquet"
@@ -54,11 +55,18 @@ class FundamentalsV2:
         self.ticker = self.client.identity.get("ticker", identifier)
         self.headers = SEC_HEADERS
 
+        self.forms = ["10-K", "10-K/A", # Annual
+                      "10-Q", "10-Q/A", # Quarter
+                      "8-K" # Unaudited
+                      "20-F",   # Foreign
+                      "40-F",   # Canadian
+                      ]
+
         # Cache submissions
         self._df_submissions = self.client.get_submissions()
-        self._df_filings = self.get_filings()
+        self._df_filings = self.get_filings()   # Filtered by self.forms
 
-    def get_filings(self, form: str | list[str] | None = None) -> pd.DataFrame:
+    def get_filings(self) -> pd.DataFrame:
         """
         Get filings filtered by form type(s).
 
@@ -78,10 +86,7 @@ class FundamentalsV2:
         if df.empty:
             return pd.DataFrame()
 
-        if form is not None:
-            if isinstance(form, str):
-                form = [form]
-            df = df[df["form"].isin(form)].copy()
+        df = df[df["form"].isin(self.forms)].copy()
 
         if df.empty:
             return pd.DataFrame()
@@ -225,47 +230,87 @@ class FundamentalsV2:
 
         return df_facts
 
+    def get_all_financial_facts(self) -> pd.DataFrame:
+
+        accn_list = set(self._df_filings["accessionNumber"])
+
+        df_agg = []
+
+        for accn in accn_list:
+
+            try:
+                df = self.get_financial_facts(accn)
+                # Guard against completely empty returns or non-XBRL documents
+                if df is not None and not df.empty:
+                    df_agg.append(df)
+
+            except Exception as e:
+                # Prevents one corrupt or missing filing from crashing a 10-year data pipeline
+                print(f"Skipping accession {accn} due to processing error: {e}")
+                continue
+
+        return pd.concat(df_agg, ignore_index=True)
+
+
     @staticmethod
-    def map_concept_to_yf(concept: str) -> str | None:
+    def map_concept_to_yf(df: pd.DataFrame) -> pd.DataFrame:
         """
-        Map a GAAP concept to the highest probability Yahoo Finance label.
+        Map GAAP concepts to highest probability Yahoo Finance labels.
+
+        Can be called in two ways:
+        1. With a single concept string: map_concept_to_yf("NetIncomeLoss")
+        2. With a DataFrame: map_concept_to_yf(df_all_facts, concept_col="concept")
 
         Uses gaap_labels.parquet to find the most likely 'yf' label based on
         probability.
 
         Parameters
         ----------
-        concept : str
-            The GAAP concept (e.g., 'NetIncomeLoss', 'Revenue').
+        df : pd.DataFrame or str
+            DataFrame with concepts, or a single concept string.
+        concept_col : str
+            Column name containing GAAP concepts (default: "concept").
+            Ignored if df is a string.
 
         Returns
         -------
-        str or None
-            The highest probability Yahoo Finance label, or None if not found.
+        pd.DataFrame or str or None
+            If df is a DataFrame, returns DataFrame with new 'yf' column added.
+            If df is a string, returns the mapped label or None.
         """
         df_labels = pd.read_parquet(_GAAP_LABELS_PATH)
 
-        # Filter by concept and get highest probability
-        matches = df_labels[df_labels["code"] == concept]
+        # DataFrame - map all concepts
+        df = df.copy()
 
-        if matches.empty:
-            return None
+        # Create mapping dict (code -> highest prob yf)
+        yf_map = {}
+        for code in df["base_concept"].dropna().unique():
+            matches = df_labels[df_labels["code"] == code]
+            if matches.empty:
+                yf_map[code] = None
+            else:
+                best = matches.loc[matches["prob"].idxmax()]
+                yf_map[code] = best["yf"]
 
-        # Return the yf label with highest probability
-        best = matches.loc[matches["prob"].idxmax()]
-        return best["yf"]
+        df["yf"] = df["base_concept"].map(yf_map)
+
+        return df
 
 
 if __name__ == "__main__":
     # Test with AAPL
-    fv2 = FundamentalsV2("NVO")
+    fv2 = FundamentalsV2("MSFT")
 
     # Target the most recent 10-K filing available
-    df_10k = fv2.get_filings(["10-K", "20-F"])
+    df_10k = fv2.get_filings()
     if not df_10k.empty:
         accn = df_10k.iloc[0]["accessionNumber"]
 
         # Run the complete dynamic fact pipeline
         df_all_facts = fv2.get_financial_facts(accn)
+        df_all_facts = fv2.map_concept_to_yf(df_all_facts)
 
         df_segments = df_all_facts[df_all_facts["axis"] == "ProductsAndServicesAxis"]
+
+    df_all = fv2.get_all_financial_facts()

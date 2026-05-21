@@ -29,3 +29,10 @@ TOP_13F_FILERS = [
 
 # 0001336528 had an amendment in 2024-12-31, check that this is accounted for
 # amendments that are not additive but RESTATE, we need to check the primary_doc.xml and see the "amendmentType", either "RESTATEMENT" OR "NEW HOLDINGS"
+
+
+
+
+# For fundamentals:
+
+Look at MicroStrategy in 2000/Enron in 2001
