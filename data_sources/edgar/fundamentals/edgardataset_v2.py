@@ -464,7 +464,6 @@ class EdgarDataset:
                         'val': value,
                         'duration_days': template['duration_days'],
                         'period_type': template['period_type'],
-                        'is_amendment': template['is_amendment'],
                         'reference_period': template['reference_period'],
                         'is_primary_period': True,
                         'is_derived': True,
@@ -533,8 +532,8 @@ class EdgarDataset:
         df_agg = (
             df_agg.sort_values(["filed", "yf", "total_confidence", "row_num"],
             ascending=[True, True, False, True])
-            .drop_duplicates(subset=["end", "yf"], keep="first")
-            .drop(columns=["row_num", "total_confidence"])
+            .drop_duplicates(subset=["filed", "end", "yf"], keep="first")
+            .drop(columns=["row_num"])
             .reset_index(drop=True)
         )
 
@@ -554,11 +553,11 @@ class EdgarDataset:
         df = self.apply_calculations(df)
         df = self.apply_concept_mapping(df).sort_values("concept")
 
-        df = df[df['yf'].isin(metrics)].sort_values("yf")
+        df = df[df['yf'].isin(metrics)].sort_values(by=["yf", "end", "filed"], ascending=[True, False, False])
 
         df = self.apply_confidence_scoring(df)
 
-        df = df.sort_values(by=["end"], ascending=False)
+        df = df.sort_values(by=["end", "filed"], ascending=[False, False])
         df["end"] = pd.to_datetime(df["end"]).dt.strftime("%Y-%m-%d")
         df["filed"] = pd.to_datetime(df["filed"]).dt.strftime("%Y-%m-%d")
 
@@ -578,30 +577,17 @@ class EdgarDataset:
         ]
 
         df = self.apply_standardisation(period_type, metrics)
+        df['yf'] = pd.Categorical(df['yf'], categories=metrics, ordered=True)
+        df = df.sort_values(by=["end", "filed", "yf"], ascending=[False, False, True]).reset_index(drop=True)
 
         # ---
 
-        df_pivot = (
-            df.pivot_table(
-                index="yf",
-                columns="end",
-                values="val",
-                aggfunc="first"  # or "sum" if duplicates exist
-            )
-        )
-
-        # enforce row order
-        df_pivot = df_pivot.reindex(metrics)
-
-        # optional: sort columns (end dates)
-        df_pivot = df_pivot.sort_index(axis=1)
-
-        return df_pivot
+        return df
 
 
 if __name__ == '__main__':
-    edgar_ds = EdgarDataset("MSTR")
+    edgar_ds = EdgarDataset("AMZN")
 
-    period = "quarterly"
+    period = "annual"
 
     df_clean = edgar_ds.get_income(period)

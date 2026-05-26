@@ -35,4 +35,6 @@ TOP_13F_FILERS = [
 
 # For fundamentals:
 
-Look at MicroStrategy in 2000/Enron in 2001
+Look at MicroStrategy in 2000/Enron in 2001, BEST EXAMPLE IS CLVT IN 2020-12-31
+https://www.sec.gov/ix?doc=/Archives/edgar/data/0001764046/000176404621000022/clvt-20201231.htm - PAGE 33
+https://www.sec.gov/ix?doc=/Archives/edgar/data/1764046/000176404622000027/clvt-20201231.htm - PAGE 43
