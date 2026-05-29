@@ -316,9 +316,6 @@ class EdgarDataset:
         df = df.sort_values(by=["filed", "end", "start", "concept"], ascending=[False, False, False, True])
         df = df.reset_index(drop=True)
 
-        label_dict = self._build_concept_map()
-        df = df['label'].map(label_dict)
-
         return df
 
     def normalise_periods(self, df: pd.DataFrame) -> pd.DataFrame:
