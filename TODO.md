@@ -46,6 +46,28 @@ periods doesnt work as it is done on the concept rather than the normalised tag,
 either as multiple things can map to one tag so its not a one-to-one mapping, instead what we need to do
 is to MAP the old concepts to the new concepts
 
+look at **https://xbrl.fasb.org/us-gaap/**
+
 ALSO we need to implement an as_of_date, e.g. for AMZN, interest expense for 2009-12-31 is only reported in the
 2011-12-31, so the is_primary_period flag removes it, but we should really make a flag that is (is_before_as_of_date)
 so we can then get the LATEST information for all periods
+
+change/implement a method that aggregates based on information for each end period given an as_of_date rather than per filing
+
+The four files you need, all under /us-gaap/2025/elts/
+1. Concept-to-label mapping
+https://xbrl.fasb.org/us-gaap/2025/elts/us-gaap-lab-2025.xml
+This is the label linkbase. It maps every concept code to its human-readable label, including standard labels, documentation strings, deprecated labels, and deprecation dates. This is where you find CostOfGoodsAndServicesSold → "Cost of Goods and Services Sold" and importantly the deprecatedLabel entries that tell you when a concept was retired and what it was called before.
+2. Parent-child calculation relationships
+https://xbrl.fasb.org/us-gaap/2025/elts/us-gaap-cal-2025.xml
+This is the calculation linkbase. It defines the arithmetic parent-child tree — every concept's children that sum to it, with weights (+1 or -1 for debits/credits). This is what your NodeTree is already built from. The income statement tree 124000 and balance sheet tree 104000 are in here.
+3. Deprecation and concept rename mapping
+https://xbrl.fasb.org/us-gaap/2025/elts/us-gaap-dep-2025.xml
+This is the deprecation linkbase — the file you specifically need for the MSFT concept rename problem. It contains entries like:
+xml<link:label xlink:label="CostOfRevenue_dep" 
+            xlink:role="http://xbrl.org/2009/role/deprecatedLabel">
+    Deprecated in favour of CostOfGoodsAndServicesSold
+</link:label>
+4. Definition/hierarchy relationships
+https://xbrl.fasb.org/us-gaap/2025/elts/us-gaap-def-2025.xml
+Dimensional relationships — less relevant for your use case but useful for segment reporting.
