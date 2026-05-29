@@ -316,6 +316,9 @@ class EdgarDataset:
         df = df.sort_values(by=["filed", "end", "start", "concept"], ascending=[False, False, False, True])
         df = df.reset_index(drop=True)
 
+        label_dict = self._build_concept_map()
+        df = df['label'].map(label_dict)
+
         return df
 
     def normalise_periods(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -574,6 +577,10 @@ class EdgarDataset:
         df = self.apply_calculations(df)
         df = self.apply_concept_mapping(df).sort_values(by=["yf", "concept", "filed"], ascending=[True, False, False])
 
+        df = df[df['prob'] >= 0.5]
+
+        # df_test = df[df['yf'] == 'Selling General And Administration']
+
         df = df[df['yf'].isin(metrics)].sort_values("yf")
 
         df = self.apply_confidence_scoring(df)
@@ -621,26 +628,11 @@ class EdgarDataset:
 
         # ---
 
-        df_pivot = (
-            df.pivot_table(
-                index="yf",
-                columns="end",
-                values="val",
-                aggfunc="first"  # or "sum" if duplicates exist
-            )
-        )
-
-        # enforce row order
-        df_pivot = df_pivot.reindex(metrics)
-
-        # optional: sort columns (end dates)
-        df_pivot = df_pivot.sort_index(axis=1)
-
-        return df_pivot
+        return df_balanced[0]
 
 
 if __name__ == '__main__':
-    edgar_ds = EdgarDataset("AMZN")
+    edgar_ds = EdgarDataset("MSFT")
 
     period = "quarterly"
 
