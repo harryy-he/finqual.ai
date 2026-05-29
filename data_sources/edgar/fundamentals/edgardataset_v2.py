@@ -591,13 +591,33 @@ class EdgarDataset:
 
         metrics = [
             'Total Revenue', 'Cost Of Revenue', 'Gross Profit',
-            'Selling, General and Administrative Expense', 'Research And Development',
+            'Selling General And Administration', 'Research And Development',
             'Other Operating Income Expense', 'Operating Income',
             "Interest Expense", 'Other Non Operating Income Expense', 'Pretax Income',
             'Tax Provision', 'Net Income',
         ]
 
         df = self.apply_standardisation(period_type, metrics)
+
+        from edgardataset_rules import ProbabilisticRuleEngine, build_rule
+
+        rules = [
+            build_rule("Gross Profit = Total Revenue - Cost Of Revenue"),
+            build_rule(
+                "Operating Income = Gross Profit - Selling General And Administration - Research And Development - Other Operating Income Expense",
+                prefer_balance=["Other Operating Income Expense"]
+            ),
+            build_rule(
+                "Pretax Income = Operating Income - Interest Expense + Other Non Operating Income Expense",
+                prefer_balance=["Other Non Operating Income Expense"]
+            ),
+            build_rule("Net Income = Pretax Income - Tax Provision"),
+            build_rule("Total Expenses = Total Revenue - Net Income")
+        ]
+
+        # Process data cleanly
+        engine = ProbabilisticRuleEngine(rules=rules, confidence_threshold=0.20)
+        df_balanced = engine.process(df, metrics)
 
         # ---
 
