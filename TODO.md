@@ -42,4 +42,10 @@ https://www.sec.gov/ix?doc=/Archives/edgar/data/1764046/000176404622000027/clvt-
 I NEED TO ADD MULTIPLE TIME PERIODS TO THE PARQUET - 2025/2020/2015/2010/2009/2008 - DONE
 
 Take MSFT - 2018-06-30, the tags for certain things changed (like cost of revenue), so normalising
-periods doesnt work as it is done on the concept rather than the normalised tag
+periods doesnt work as it is done on the concept rather than the normalised tag, but can't do on normalsied tag
+either as multiple things can map to one tag so its not a one-to-one mapping, instead what we need to do
+is to MAP the old concepts to the new concepts
+
+ALSO we need to implement an as_of_date, e.g. for AMZN, interest expense for 2009-12-31 is only reported in the
+2011-12-31, so the is_primary_period flag removes it, but we should really make a flag that is (is_before_as_of_date)
+so we can then get the LATEST information for all periods
