@@ -186,9 +186,11 @@ class EdgarDataset:
     }
 
     _LABEL_FILES = {
-        "us-gaap": "gaap_labels.parquet",
-        "ifrs-full": "gaap_labels.parquet",  # fallback for IFRS
+        "us-gaap": "labelled_data.parquet",
+        "ifrs-full": "labelled_data.parquet",  # fallback for IFRS
     }
+
+    _LABEL_CONSOLIDATION = "label_consolidation.json"
 
     def __init__(self, identifier: str):
         """
@@ -256,18 +258,37 @@ class EdgarDataset:
 
     def _load_labels(self) -> pd.DataFrame:
         """Load label mapping parquet into a DataFrame."""
-        file_name = self._LABEL_FILES.get(self.taxonomy, "gaap_labels.parquet")
+        file_name = self._LABEL_FILES.get(self.taxonomy, "labelled_data.parquet")
         path = self._data_dir() / file_name
         df = pd.read_parquet(path)
-        # Filter for quality: only use labels seen in > 1 filing
-        df = df[df["count"] > 10]
 
-        return df[["code", "yf", "prob"]]
+        # Load label consolidation mapping
+        label_map_path = self._data_dir() / self._LABEL_CONSOLIDATION
+        with open(label_map_path, "r", encoding="utf-8") as f:
+            label_dict = json.load(f)
+
+        # Apply label consolidation mapping
+        df["label"] = df["label"].map(label_dict).fillna(df["label"])
+
+        # Compute probability: for each (concept, label), n / total_n
+        # n = count of (concept, label) occurrences
+        # total_n = total count for that concept
+        df_counts = df.groupby(["concept", "label"]).size().reset_index(name="n")
+        totals = df.groupby("concept").size().reset_index(name="total_n")
+        
+        df_counts = df_counts.merge(totals, on="concept")
+        df_counts["prob"] = df_counts["n"] / df_counts["total_n"]
+
+        # Rename columns to match expected output
+        df_counts = df_counts.rename(columns={"label": "yf"})
+        df_counts = df_counts[df_counts["n"] > 1]
+
+        return df_counts[["concept", "yf", "prob"]]
 
     def _build_concept_map(self) -> dict[str, str]:
         """{ XBRL_concept -> canonical_metric_name } highest prob wins per concept."""
-        best = self.labels.loc[self.labels.groupby("code")["prob"].idxmax()]
-        return dict(zip(best["code"], best["yf"]))
+        best = self.labels.loc[self.labels.groupby("concept")["prob"].idxmax()]
+        return dict(zip(best["concept"], best["yf"]))
 
     def _get_candidate_concepts(self, metric: str | list[str]) -> set[str]:
         """All concepts that map to this metric in any company."""
@@ -275,7 +296,7 @@ class EdgarDataset:
         if isinstance(metric, str):
             metric = [metric]
 
-        return set(self.labels[self.labels["yf"].isin(metric)]["code"].unique())
+        return set(self.labels[self.labels["yf"].isin(metric)]["concept"].unique())
 
     # ------------------------------------------------------------------ #
     #  Pipeline steps
@@ -493,12 +514,11 @@ class EdgarDataset:
         df = df.merge(
             self.labels,
             left_on="concept",
-            right_on="code",
+            right_on="concept",
             how="inner"
         )
 
         df["is_mapped"] = True
-        df = df.drop(columns=["code"])
 
         return df
 
@@ -534,7 +554,7 @@ class EdgarDataset:
             df_agg.sort_values(["filed", "yf", "total_confidence", "row_num"],
             ascending=[True, True, False, True])
             .drop_duplicates(subset=["end", "yf"], keep="first")
-            .drop(columns=["row_num", "total_confidence"])
+            .drop(columns=["row_num"])
             .reset_index(drop=True)
         )
 
@@ -552,7 +572,7 @@ class EdgarDataset:
         df = df[(df["period_type"].isin(period_type)) & (df["is_primary_period"])]
 
         df = self.apply_calculations(df)
-        df = self.apply_concept_mapping(df).sort_values("concept")
+        df = self.apply_concept_mapping(df).sort_values(by=["yf", "concept", "filed"], ascending=[True, False, False])
 
         df = df[df['yf'].isin(metrics)].sort_values("yf")
 
@@ -571,7 +591,7 @@ class EdgarDataset:
 
         metrics = [
             'Total Revenue', 'Cost Of Revenue', 'Gross Profit',
-            'Selling General And Administration', 'Research And Development',
+            'Selling, General and Administrative Expense', 'Research And Development',
             'Other Operating Income Expense', 'Operating Income',
             "Interest Expense", 'Other Non Operating Income Expense', 'Pretax Income',
             'Tax Provision', 'Net Income',
@@ -600,7 +620,7 @@ class EdgarDataset:
 
 
 if __name__ == '__main__':
-    edgar_ds = EdgarDataset("MSTR")
+    edgar_ds = EdgarDataset("AMZN")
 
     period = "quarterly"
 
