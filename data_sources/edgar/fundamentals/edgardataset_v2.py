@@ -569,7 +569,7 @@ class EdgarDataset:
         df = self.clean_raw_df(df)
         df = self.normalise_periods(df)
 
-        df = df[(df["period_type"].isin(period_type)) & (df["is_primary_period"])]
+        df = df[(df["period_type"].isin(period_type))]
 
         df = self.apply_calculations(df)
         df = self.apply_concept_mapping(df).sort_values(by=["yf", "concept", "filed"], ascending=[True, False, False])
@@ -588,7 +588,7 @@ class EdgarDataset:
 
         return df
 
-    def get_income(self, period_type: str | list[str]):
+    def get_income(self, period_type: str | list[str], as_of_date: str | pd.Timestamp | None = None):
 
         if isinstance(period_type, str):
             period_type = [period_type]
@@ -602,6 +602,12 @@ class EdgarDataset:
         ]
 
         df = self.apply_standardisation(period_type, metrics)
+
+        # Point-in-time filter: keep only data filed on or before as_of_date
+        # Must be applied BEFORE rule engine to ensure derived values are based only on what was known at that moment
+        if as_of_date is not None:
+            as_of_str = pd.to_datetime(as_of_date).strftime("%Y-%m-%d")
+            df = df[df['filed'] <= as_of_str]
 
         from edgardataset_rules import ProbabilisticRuleEngine, build_rule
 
@@ -623,7 +629,82 @@ class EdgarDataset:
         engine = ProbabilisticRuleEngine(rules=rules, confidence_threshold=0.20)
         df_balanced = engine.process(df, metrics)
 
-        # ---
+        return df_balanced[0]
+
+    def get_balance(self, period_type: str | list[str], as_of_date: str | pd.Timestamp | None = None):
+
+        if isinstance(period_type, str):
+            period_type = [period_type]
+
+        # Only include metrics that exist in the label data
+        metrics = [
+            "Total Assets",
+            "Current Assets", "Other Short Term Investments", "Receivables", "Inventory", "Other Current Assets",
+            "Total Non Current Assets", "Net PPE", "Goodwill", "Other Non-Current Assets",
+
+            "Total Liabilities Net Minority Interest",
+            "Current Liabilities", "Accounts Payable", "Current Debt", "Other Current Liabilities",
+            "Total Non Current Liabilities Net Minority Interest", "Long Term Debt", "Other Non-Current Liabilities",
+
+            "Stockholders Equity", "Capital Stock", "Retained Earnings",
+        ]
+
+        df = self.apply_standardisation("instant", metrics)
+
+        # Point-in-time filter: keep only data filed on or before as_of_date
+        # Must be applied BEFORE rule engine to ensure derived values are based only on what was known at that moment
+        if as_of_date is not None:
+            as_of_str = pd.to_datetime(as_of_date).strftime("%Y-%m-%d")
+            df = df[df['filed'] <= as_of_str]
+
+        from edgardataset_rules import ProbabilisticRuleEngine, build_rule
+
+        rules = [
+            build_rule("Total Assets = Current Assets + Total Non Current Assets"),
+            build_rule("Current Assets = Receivables + Inventory + Other Short Term Investments + Other Current Assets", prefer_balance=['Other Current Assets']),
+            build_rule("Total Non Current Assets = Net PPE + Goodwill + Other Non-Current Assets", prefer_balance=['Other Non-Current Assets']),
+            build_rule("Total Liabilities Net Minority Interest = Current Liabilities + Total Non Current Liabilities Net Minority Interest"),
+            build_rule("Current Liabilities = Accounts Payable + Current Debt + Other Current Liabilities", prefer_balance=["Other Current Liabilities"]),
+            build_rule("Total Non Current Liabilities Net Minority Interest = Long Term Debt + Other Non-Current Liabilities", prefer_balance=['Other Non-Current Liabilities']),
+            build_rule("Total Assets = Total Liabilities Net Minority Interest + Stockholders Equity"),
+            build_rule("Stockholders Equity = Capital Stock + Retained Earnings"),
+        ]
+
+        # Process data cleanly
+        engine = ProbabilisticRuleEngine(rules=rules, confidence_threshold=0.20)
+        df_balanced = engine.process(df, metrics)
+
+        return df_balanced[0]
+
+    def get_cashflow(self, period_type: str | list[str], as_of_date: str | pd.Timestamp | None = None):
+
+        if isinstance(period_type, str):
+            period_type = [period_type]
+
+        # Only include metrics that exist in the label data
+        metrics = [
+            "Operating Cash Flow",
+            "Investing Cash Flow",
+            "Financing Cash Flow",
+            "End Cash Position",
+        ]
+
+        df = self.apply_standardisation(period_type, metrics)
+
+        # Point-in-time filter: keep only data filed on or before as_of_date
+        # Must be applied BEFORE rule engine to ensure derived values are based only on what was known at that moment
+        if as_of_date is not None:
+            as_of_str = pd.to_datetime(as_of_date).strftime("%Y-%m-%d")
+            df = df[df['filed'] <= as_of_str]
+
+        from edgardataset_rules import ProbabilisticRuleEngine, build_rule
+
+        rules = [
+        ]
+
+        # Process data cleanly
+        engine = ProbabilisticRuleEngine(rules=rules, confidence_threshold=0.20)
+        df_balanced = engine.process(df, metrics)
 
         return df_balanced[0]
 
@@ -633,4 +714,11 @@ if __name__ == '__main__':
 
     period = "quarterly"
 
-    df_clean = edgar_ds.get_income(period)
+    df_inc = edgar_ds.get_income(period)
+    df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
+
+    df_bs = edgar_ds.get_balance(period)
+    df_bs_as_of = edgar_ds.get_balance(period, as_of_date="2023-12-31")
+
+    df_cf = edgar_ds.get_cashflow(period)
+    df_cf_as_of = edgar_ds.get_cashflow(period, as_of_date="2023-12-31")

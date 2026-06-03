@@ -160,10 +160,15 @@ class ProbabilisticRuleEngine:
                         if np.isclose(confidences.get(v, 0.0), min_prob)
                     ]
 
-                    if len(candidates) == 1:
-                        chosen_variable = candidates[0]
-                    else:
-                        chosen_variable = candidates[0]
+                    if candidates:
+                        if len(candidates) == 1:
+                            chosen_variable = candidates[0]
+                        else:
+                            chosen_variable = candidates[0]
+
+                # Skip if no variable to adjust
+                if not chosen_variable:
+                    continue
 
                 # Execute mathematical plug balancing correction loop
                 solve_kwargs = calc_kwargs.copy()
@@ -214,4 +219,9 @@ class ProbabilisticRuleEngine:
             balanced_values[col] = bal_vals
 
         balanced_df = pd.DataFrame(balanced_values)
+
+        # Filter out columns where all values are 0 (no actual data for that period)
+        non_zero_cols = balanced_df.columns[balanced_df.abs().sum() > 0]
+        balanced_df = balanced_df[non_zero_cols]
+
         return balanced_df.reindex(metrics).sort_index(axis=1), self.notes
