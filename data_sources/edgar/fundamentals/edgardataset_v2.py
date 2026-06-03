@@ -565,6 +565,9 @@ class EdgarDataset:
         if isinstance(period_type, str):
             period_type = [period_type]
 
+        # Always include "instant" for balance sheet data
+        period_type = list(set(period_type + ["instant"]))
+
         df = self._df_facts.copy()
         df = self.clean_raw_df(df)
         df = self.normalise_periods(df)
