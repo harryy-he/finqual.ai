@@ -50,7 +50,8 @@ look at **https://xbrl.fasb.org/us-gaap/**
 
 ALSO we need to implement an as_of_date, e.g. for AMZN, interest expense for 2009-12-31 is only reported in the
 2011-12-31, so the is_primary_period flag removes it, but we should really make a flag that is (is_before_as_of_date)
-so we can then get the LATEST information for all periods
+so we can then get the LATEST information for all periods OR we do not filter out items that are not in primary_period and then
+we can aggregate for each filing 
 
 change/implement a method that aggregates based on information for each end period given an as_of_date rather than per filing
 
