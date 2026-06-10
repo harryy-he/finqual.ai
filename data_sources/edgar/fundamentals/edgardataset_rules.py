@@ -51,7 +51,7 @@ def build_rule(equation_str: str, prefer_balance: list[str] = None) -> dict:
         if missing_key == lhs_key:
             total = 0.0
             for var, sign_val in var_signs.items():
-                if var not in known_vars:
+                if var not in known_vars or pd.isna(known_vars[var]):
                     return None
                 total += sign_val * known_vars[var]
             return total
@@ -62,13 +62,13 @@ def build_rule(equation_str: str, prefer_balance: list[str] = None) -> dict:
 
         missing_sign = var_signs[missing_key]
         lhs_val = known_vars.get(lhs_key)
-        if lhs_val is None:
+        if lhs_val is None or pd.isna(lhs_val):
             return None
 
         other_sum = 0.0
         for var, sign_val in var_signs.items():
             if var != missing_key:
-                if var not in known_vars:
+                if var not in known_vars or pd.isna(known_vars[var]):
                     return None
                 other_sum += sign_val * known_vars[var]
 
@@ -112,16 +112,36 @@ class ProbabilisticRuleEngine:
             all_vars = list(set(rule["vars"] + [lhs_name]))
 
             # Gather present parameter matrices matching the rules definition
-            calc_kwargs = {var: data.get(var, 0.0) for var in all_vars}
+            calc_kwargs = {var: data.get(var, 0.0) if not pd.isna(data.get(var)) else None for var in all_vars}
+
+            # Check for NaN values - if exactly one variable is NaN, solve for it
+            nan_vars = [v for v in all_vars if calc_kwargs.get(v) is None]
+            
+            if len(nan_vars) == 1:
+                # Exactly one variable is NaN - solve for it
+                solve_var = nan_vars[0]
+                solve_kwargs = calc_kwargs.copy()
+                solve_kwargs[solve_var] = None
+                
+                plug_value = rule["calc"](**solve_kwargs)
+                if plug_value is not None and not pd.isna(plug_value):
+                    data[solve_var] = float(plug_value)
+                    confidences[solve_var] = 1.0
+                    updated_vars.add(solve_var)
+                    self.notes.append(
+                        f"Period '{period_col}': Filled '{solve_var}' "
+                        f"using rule '{rule['name']}'"
+                    )
+                    continue
 
             # Check if current equation breaks balancing constraints
             test_kwargs = calc_kwargs.copy()
             test_kwargs[lhs_name] = None
 
             calculated_lhs = rule["calc"](**test_kwargs)
-            actual_lhs = data.get(lhs_name, 0.0)
+            actual_lhs = data.get(lhs_name, 0.0) if not pd.isna(data.get(lhs_name)) else None
 
-            if calculated_lhs is not None and not np.isclose(
+            if calculated_lhs is not None and actual_lhs is not None and not np.isclose(
                     actual_lhs, calculated_lhs, atol=1e-2
             ):
                 # Identify low-confidence line items that can be adjusted
@@ -202,15 +222,16 @@ class ProbabilisticRuleEngine:
         df.loc[df["total_confidence"] < self.confidence_threshold, "val"] = 0.0
 
         # Generate output template pivot tables mapping raw metrics directly
+        # Use 'max' to pick highest confidence value when duplicates exist
         val_pivot = df.pivot_table(
-            index="yf", columns="end", values="val", aggfunc="first"
+            index="yf", columns="end", values="val", aggfunc="max"
         ).reindex(metrics, fill_value=0.0)
 
         conf_pivot = df.pivot_table(
             index="yf",
             columns="end",
             values="total_confidence",
-            aggfunc="first",
+            aggfunc="max",
         ).reindex(metrics, fill_value=0.0)
 
         balanced_values = {}

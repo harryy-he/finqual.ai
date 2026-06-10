@@ -580,6 +580,7 @@ class EdgarDataset:
 
         df = df[df['prob'] >= 0.5]
 
+        # df_test = df[df['concept'] == 'CommonStocksIncludingAdditionalPaidInCapital']
         # df_test = df[df['yf'] == 'Selling General And Administration']
 
         df = df[df['yf'].isin(metrics)].sort_values(by=["yf", "end"])
