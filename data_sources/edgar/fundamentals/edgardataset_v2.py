@@ -574,6 +574,7 @@ class EdgarDataset:
 
         df = df[(df["period_type"].isin(period_type))]
 
+        # Iterating through and calculating nodes
         df = self.apply_calculations(df)
         df = self.apply_concept_mapping(df).sort_values(by=["yf", "concept", "filed"], ascending=[True, False, False])
 
@@ -581,7 +582,7 @@ class EdgarDataset:
 
         # df_test = df[df['yf'] == 'Selling General And Administration']
 
-        df = df[df['yf'].isin(metrics)].sort_values("yf")
+        df = df[df['yf'].isin(metrics)].sort_values(by=["yf", "end"])
 
         df = self.apply_confidence_scoring(df)
 
@@ -715,13 +716,13 @@ class EdgarDataset:
 if __name__ == '__main__':
     edgar_ds = EdgarDataset("MSFT")
 
-    period = "quarterly"
+    period = "annual"
 
-    df_inc = edgar_ds.get_income(period)
-    df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
+    # df_inc = edgar_ds.get_income(period)
+    # df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
 
     df_bs = edgar_ds.get_balance(period)
     df_bs_as_of = edgar_ds.get_balance(period, as_of_date="2023-12-31")
 
-    df_cf = edgar_ds.get_cashflow(period)
-    df_cf_as_of = edgar_ds.get_cashflow(period, as_of_date="2023-12-31")
+    # df_cf = edgar_ds.get_cashflow(period)
+    # df_cf_as_of = edgar_ds.get_cashflow(period, as_of_date="2023-12-31")
