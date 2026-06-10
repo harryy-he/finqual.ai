@@ -72,3 +72,5 @@ xml<link:label xlink:label="CostOfRevenue_dep"
 4. Definition/hierarchy relationships
 https://xbrl.fasb.org/us-gaap/2025/elts/us-gaap-def-2025.xml
 Dimensional relationships — less relevant for your use case but useful for segment reporting.
+
+1) NEED TO MAP THE YF LABELS TO THE EDGAR LABELS IN LABEL_CONSOLIDATION
