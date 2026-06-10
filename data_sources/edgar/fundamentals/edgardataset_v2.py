@@ -613,7 +613,7 @@ class EdgarDataset:
             as_of_str = pd.to_datetime(as_of_date).strftime("%Y-%m-%d")
             df = df[df['filed'] <= as_of_str]
 
-        from edgardataset_rules import ProbabilisticRuleEngine, build_rule
+        from data_sources.edgar.fundamentals.edgardataset_rules import ProbabilisticRuleEngine, build_rule
 
         rules = [
             build_rule("Gross Profit = Total Revenue - Cost Of Revenue"),
@@ -661,7 +661,7 @@ class EdgarDataset:
             as_of_str = pd.to_datetime(as_of_date).strftime("%Y-%m-%d")
             df = df[df['filed'] <= as_of_str]
 
-        from edgardataset_rules import ProbabilisticRuleEngine, build_rule
+        from data_sources.edgar.fundamentals.edgardataset_rules import ProbabilisticRuleEngine, build_rule
 
         rules = [
             build_rule("Total Assets = Current Assets + Total Non Current Assets"),
@@ -701,7 +701,7 @@ class EdgarDataset:
             as_of_str = pd.to_datetime(as_of_date).strftime("%Y-%m-%d")
             df = df[df['filed'] <= as_of_str]
 
-        from edgardataset_rules import ProbabilisticRuleEngine, build_rule
+        from data_sources.edgar.fundamentals.edgardataset_rules import ProbabilisticRuleEngine, build_rule
 
         rules = [
         ]
@@ -722,7 +722,7 @@ if __name__ == '__main__':
     # df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
 
     df_bs = edgar_ds.get_balance(period)
-    df_bs_as_of = edgar_ds.get_balance(period, as_of_date="2023-12-31")
+    df_bs_as_of = edgar_ds.get_balance(period, as_of_date="2025-09-30")
 
     # df_cf = edgar_ds.get_cashflow(period)
     # df_cf_as_of = edgar_ds.get_cashflow(period, as_of_date="2023-12-31")
