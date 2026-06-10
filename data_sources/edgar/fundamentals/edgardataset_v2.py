@@ -257,7 +257,11 @@ class EdgarDataset:
         return trees
 
     def _load_labels(self) -> pd.DataFrame:
-        """Load label mapping parquet into a DataFrame."""
+        """Load label mapping from both labelled_data and gaap_labels.
+        
+        Prioritises labelled_data, then adds gaap_labels for concepts not in labelled_data.
+        """
+        # --- Load labelled_data (primary source) ---
         file_name = self._LABEL_FILES.get(self.taxonomy, "labelled_data.parquet")
         path = self._data_dir() / file_name
         df = pd.read_parquet(path)
@@ -271,8 +275,6 @@ class EdgarDataset:
         df["label"] = df["label"].map(label_dict).fillna(df["label"])
 
         # Compute probability: for each (concept, label), n / total_n
-        # n = count of (concept, label) occurrences
-        # total_n = total count for that concept
         df_counts = df.groupby(["concept", "label"]).size().reset_index(name="n")
         totals = df.groupby("concept").size().reset_index(name="total_n")
         
@@ -283,7 +285,32 @@ class EdgarDataset:
         df_counts = df_counts.rename(columns={"label": "yf"})
         df_counts = df_counts[df_counts["n"] > 1]
 
-        return df_counts[["concept", "yf", "prob"]]
+        labels_primary = df_counts[["concept", "yf", "prob"]]
+        
+        # --- Load gaap_labels (supplementary source) ---
+        gaap_path = self._data_dir() / "gaap_labels.parquet"
+        gaap_df = pd.read_parquet(gaap_path)
+        
+        # Apply gaap_label_consolidation mapping to yf
+        gaap_consolidation_path = self._data_dir() / "gaap_label_consolidation.json"
+        with open(gaap_consolidation_path, "r", encoding="utf-8") as f:
+            gaap_label_dict = json.load(f)
+        
+        # Apply consolidation mapping to yf column
+        gaap_df["yf"] = gaap_df["yf"].map(gaap_label_dict).fillna(gaap_df["yf"])
+        
+        # Rename code -> concept, keep yf and prob
+        gaap_df = gaap_df.rename(columns={"code": "concept"})
+        gaap_labels = gaap_df[["concept", "yf", "prob"]]
+        
+        # --- Merge: prioritise labelled_data, then add gaap_labels for concepts not in labelled_data ---
+        primary_concepts = set(labels_primary["concept"].unique())
+        gaap_only = gaap_labels[~gaap_labels["concept"].isin(primary_concepts)]
+        
+        # Combine: labelled_data first, then gaap_labels补充
+        combined = pd.concat([labels_primary, gaap_only], ignore_index=True)
+        
+        return combined
 
     def _build_concept_map(self) -> dict[str, str]:
         """{ XBRL_concept -> canonical_metric_name } highest prob wins per concept."""
@@ -651,7 +678,7 @@ class EdgarDataset:
             "Current Liabilities", "Accounts Payable", "Current Debt", "Other Current Liabilities",
             "Total Non Current Liabilities Net Minority Interest", "Long Term Debt", "Other Non-Current Liabilities",
 
-            "Stockholders Equity", "Capital Stock", "Retained Earnings",
+            "Stockholders Equity", "Capital Stock", "Retained Earnings", "Accumulated Other Comprehensive Income",
         ]
 
         df = self.apply_standardisation("instant", metrics)
@@ -672,7 +699,7 @@ class EdgarDataset:
             build_rule("Current Liabilities = Accounts Payable + Current Debt + Other Current Liabilities", prefer_balance=["Other Current Liabilities"]),
             build_rule("Total Non Current Liabilities Net Minority Interest = Long Term Debt + Other Non-Current Liabilities", prefer_balance=['Other Non-Current Liabilities']),
             build_rule("Total Assets = Total Liabilities Net Minority Interest + Stockholders Equity"),
-            build_rule("Stockholders Equity = Capital Stock + Retained Earnings"),
+            build_rule("Stockholders Equity = Capital Stock + Retained Earnings + Accumulated Other Comprehensive Income", prefer_balance=['Accumulated Other Comprehensive Income']),
         ]
 
         # Process data cleanly
