@@ -190,9 +190,9 @@ class EdgarDataset:
         "ifrs-full": "labelled_data.parquet",  # fallback for IFRS
     }
 
-    _LABEL_CONSOLIDATION = ["label_consolidation.json", "income_stmt_labels.json",
-                            "balance_sheet_labels.json", "cashflow_stmt_labels.json",
-                            "misc_labels.json"]
+    _LABEL_CONSOLIDATION = ["income_stmt_labels.json",
+                            "balance_sheet_labels.json",
+                            "cashflow_stmt_labels.json",]
 
     def __init__(self, identifier: str):
         """
@@ -297,7 +297,7 @@ class EdgarDataset:
         df = pd.read_parquet(path)
 
         # Apply label consolidation mapping
-        df["label"] = df["label"].map(label_dict).fillna(df["label"])
+        df["label"] = df["label"].map(total_label_dict).fillna(df["label"])
 
         # Compute probability: for each (concept, label), n / total_n
         df_counts = df.groupby(["concept", "label"]).size().reset_index(name="n")
