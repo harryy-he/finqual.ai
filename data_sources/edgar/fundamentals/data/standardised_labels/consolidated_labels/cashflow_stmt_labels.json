@@ -1,0 +1,42 @@
+{
+  "Net Cash Provided by (Used in) Operating Activities": "Operating Cash Flow",
+  "Increase (Decrease) in Inventories": "Change In Inventory",
+  "Increase (Decrease) in Accounts Payable": "Change In Accounts Payable",
+  "Increase (Decrease) in Accounts Receivable": "Change In Accounts Receivable",
+  "Increase (Decrease) in Other Operating Assets": "Change In Other Operating Assets",
+  "Increase (Decrease) in Other Operating Liabilities": "Change In Other Operating Liabilities",
+  "Income Taxes Paid, Net": "Tax Provision",
+  "Interest Paid, Excluding Capitalized Interest, Operating Activities": "Interest Paid",
+
+  "Net Cash Provided by (Used in) Investing Activities": "Investing Cash Flow",
+  "Payments for (Proceeds from) Other Investing Activities": "Other Investing Cash Flows",
+  "Payments to Acquire Investments": "Purchase Of Investments",
+  "Payments to Acquire Property, Plant, and Equipment": "Capital Expenditures",
+  "Proceeds from Maturities, Prepayments and Calls of Debt Securities, Available-for-sale": "Maturities Of AFS Securities",
+  "Payments to Acquire Businesses, Net of Cash Acquired": "Acquisitions Cash Flow",
+
+  "Net Cash Provided by (Used in) Financing Activities": "Financing Cash Flow",
+  "Payment, Tax Withholding, Share-based Payment Arrangement": "Share-Based Compensation Taxes Withheld",
+  "Proceeds from (Payments for) Other Financing Activities": "Other Financing Cash Flows",
+  "Repayments of Long-term Debt": "Repayment Of Debt",
+  "Payments for Repurchase of Common Stock": "Stock Repurchase Cash Flow",
+  "Payments of Dividends": "Dividends Paid Total",
+  "Payments of Financing Costs": "Financing Costs Paid",
+  "Payments of Ordinary Dividends, Common Stock": "Common Stock Dividends Paid",
+  "Proceeds from Issuance of Common Stock": "Issuance Of Stock Cash Flow",
+  "Proceeds from Noncontrolling Interests": "Proceeds From Minority Interests",
+  "Proceeds from Stock Options Exercised": "Stock Options Exercised Cash Flow",
+  "Proceeds from Issuance of Long-term Debt": "Issuance Of Debt Cash Flow",
+  "Dividends paid": "Dividends Paid",
+  "Proceeds from Contributions from Affiliates": "Affiliate Contributions Cash Flow",
+  "Payments for Repurchase of Warrants": "Warrant Repurchase Cash Flow",
+  "Proceeds from (Payments to) Noncontrolling Interests": "Net Minority Interest Cash Flows",
+  "Distributions paid to shareholders": "Shareholder Distributions Paid",
+
+  "Cash, Cash Equivalents, Restricted Cash and Restricted Cash Equivalents, Period Increase (Decrease), Including Exchange Rate Effect": "Net Change In Cash",
+  "Effect of Exchange Rate on Cash, Cash Equivalents, Restricted Cash and Restricted Cash Equivalents": "Exchange Rate Effect On Cash",
+
+  "Public Utilities, Allowance for Funds Used During Construction, Capitalized Cost of Equity": "Capitalized Cost of Equity (Utilities)",
+  "Purchases of property and equipment, accrued but unpaid": "Unpaid Capital Expenditures",
+  "Property, plant and equipment acquisitions funded by liabilities": "Non-Cash CapEx Funded By Debt"
+}

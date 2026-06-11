@@ -1,0 +1,82 @@
+{
+  "Assets": "Total Assets",
+
+  "Assets, Current": "Current Assets",
+
+  "Cash, Cash Equivalents, Restricted Cash and Restricted Cash Equivalents": "End Cash Position",
+  "Cash and Cash Equivalents, at Carrying Value": "End Cash Position",
+  "Cash, Cash Equivalents, and Short-term Investments": "End Cash Position",
+  "Restricted Cash and Cash Equivalents": "Restricted Cash Balance",
+
+  "Short-term Investments": "Other Short Term Investments",
+  "Restricted Cash and Investments, Current": "Other Short Term Investments",
+
+  "Accounts Receivable, after Allowance for Credit Loss, Current": "Receivables",
+  "Accounts Receivable, after Allowance for Credit Loss": "Receivables",
+  "Accounts Receivable": "Receivables",
+
+  "Inventory, Net": "Inventory",
+
+  "Prepaid Expense and Other Assets, Current": "Other Current Assets",
+  "Deferred Revenue, Current": "Other Current Assets",
+
+  "Property, Plant and Equipment, Net": "Net PPE",
+
+  "Goodwill": "Goodwill",
+
+  "Other Assets, Noncurrent": "Other Non-Current Assets",
+  "Operating Lease, Right-of-Use Asset": "Other Non-Current Assets",
+  "Intangible Assets, Net (Excluding Goodwill)": "Other Non-Current Assets",
+
+  "Liabilities": "Total Liabilities Net Minority Interest",
+  "Liabilities and Equity": "Total Liabilities and Equity",
+
+  "Liabilities, Current": "Current Liabilities",
+
+  "Accounts Payable, Current": "Accounts Payable",
+
+  "Long-term Debt, Current Maturities": "Current Debt",
+
+  "Operating Lease, Liability, Current": "Other Current Liabilities",
+  "Accrued Liabilities, Current": "Other Current Liabilities",
+  "Dividends Payable, Current": "Other Current Liabilities",
+  "Dividends Payable": "Other Current Liabilities",
+
+  "Long-term Debt": "Long Term Debt",
+  "Long-term Debt, Excluding Current Maturities": "Long Term Debt",
+  "Long Term Debt": "Long Term Debt",
+
+  "Operating Lease, Liability, Noncurrent": "Other Non-Current Liabilities",
+  "Other Liabilities, Noncurrent": "Other Non-Current Liabilities",
+  "Deferred Revenue, Noncurrent": "Other Non-Current Liabilities",
+  "Deferred Income Tax Liabilities, Net": "Other Non-Current Liabilities",
+  "Deferred Tax Liabilities, Net": "Other Non-Current Liabilities",
+  "Liability for Unpaid Claims and Claims Adjustment Expense, Incurred Claims": "Incurred Insurance Claims Liability",
+  "Accrued capital expenditures": "Accrued Capital Expenditures Liability",
+
+  "Stockholders' Equity Attributable to Parent": "Stockholders Equity",
+
+  "Common Stock, Value, Issued": "Capital Stock",
+  "Common Stock": "Capital Stock",
+  "Additional Paid in Capital": "Capital Stock",
+  "Additional Paid in Capital, Common Stock": "Capital Stock",
+
+  "Retained Earnings (Accumulated Deficit)": "Retained Earnings",
+
+  "Preferred Stock, Value, Issued": "Preferred Stock Carrying Value",
+  "Treasury Stock, Common, Value": "Treasury Stock Carrying Value",
+  "Deferred Compensation Equity": "Deferred Compensation Equity Row",
+
+  "Stockholders' Equity Attributable to Noncontrolling Interest": "Minority Interest Equity",
+  "Redeemable Noncontrolling Interest, Equity, Carrying Amount": "Redeemable Minority Interest",
+  "Redeemable Noncontrolling Interest, Equity, Common, Carrying Amount": "Redeemable Common Minority Interest",
+
+  "Accumulated Other Comprehensive Income (Loss), Net of Tax": "Accumulated Other Comprehensive Income",
+  "AOCI, Debt Securities, Available-for-sale, Adjustment, after Tax": "AOCI AFS Securities Adjustment",
+  "Accumulated Other Comprehensive (Income) Loss, Defined Benefit Plan, after Tax": "AOCI Pension Adjustments",
+  "Other Comprehensive Income (Loss), Reclassification Adjustment from AOCI on Derivatives, Net of Tax": "AOCI Derivative Reclassification",
+  "Reclassification from AOCI, Current Period, before Tax, Attributable to Parent": "AOCI Reclassification Pre-Tax",
+
+  "DebtSecuritiesAvailableForSaleExcludingAccruedInterestAllowanceForCreditLossNotPreviouslyRecorded": "AFS Debt Securities Base Value",
+  "Debt Securities, Available-for-sale, Allowance for Credit Loss, Not Previously Recorded": "AFS Debt Credit Loss Allowance"
+}

@@ -190,7 +190,9 @@ class EdgarDataset:
         "ifrs-full": "labelled_data.parquet",  # fallback for IFRS
     }
 
-    _LABEL_CONSOLIDATION = "label_consolidation.json"
+    _LABEL_CONSOLIDATION = ["label_consolidation.json", "income_stmt_labels.json",
+                            "balance_sheet_labels.json", "cashflow_stmt_labels.json",
+                            "misc_labels.json"]
 
     def __init__(self, identifier: str):
         """
@@ -225,7 +227,12 @@ class EdgarDataset:
     @staticmethod
     def _labels_dir() -> Path:
         """Path to standardised_labels/ relative to this file."""
-        return Path(__file__).parent.parent / "fundamentals" / "data" / "standardised_labels"
+        return Path(__file__).parent.parent / "fundamentals" / "data" / "standardised_labels" / "labelled_data"
+
+    @staticmethod
+    def _consolidated_labels_dir() -> Path:
+        """Path to standardised_labels/ relative to this file."""
+        return Path(__file__).parent.parent / "fundamentals" / "data" / "standardised_labels" / "consolidated_labels"
 
     @staticmethod
     def _trees_dir() -> Path:
@@ -271,15 +278,23 @@ class EdgarDataset:
         
         Prioritises labelled_data, then adds gaap_labels for concepts not in labelled_data.
         """
+
+        # --- Load label consolidation mapping
+
+        total_label_dict = {}
+
+        for label in self._LABEL_CONSOLIDATION:
+
+            label_map_path = self._consolidated_labels_dir() / label
+            with open(label_map_path, "r", encoding="utf-8") as f:
+                label_dict = json.load(f)
+
+            total_label_dict = total_label_dict | label_dict
+
         # --- Load labelled_data (primary source) ---
         file_name = self._LABEL_FILES.get(self.taxonomy, "labelled_data.parquet")
         path = self._labels_dir() / file_name
         df = pd.read_parquet(path)
-
-        # Load label consolidation mapping
-        label_map_path = self._labels_dir() / self._LABEL_CONSOLIDATION
-        with open(label_map_path, "r", encoding="utf-8") as f:
-            label_dict = json.load(f)
 
         # Apply label consolidation mapping
         df["label"] = df["label"].map(label_dict).fillna(df["label"])
@@ -302,12 +317,7 @@ class EdgarDataset:
         gaap_df = pd.read_parquet(gaap_path)
         
         # Apply gaap_label_consolidation mapping to yf
-        gaap_consolidation_path = self._labels_dir() / "label_consolidation.json"
-        with open(gaap_consolidation_path, "r", encoding="utf-8") as f:
-            gaap_label_dict = json.load(f)
-        
-        # Apply consolidation mapping to yf column
-        gaap_df["yf"] = gaap_df["yf"].map(gaap_label_dict).fillna(gaap_df["yf"])
+        gaap_df["yf"] = gaap_df["yf"].map(total_label_dict).fillna(gaap_df["yf"])
         
         # Rename code -> concept, keep yf and prob
         gaap_df = gaap_df.rename(columns={"code": "concept"})
