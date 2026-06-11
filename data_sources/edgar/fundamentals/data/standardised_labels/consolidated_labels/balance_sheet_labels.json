@@ -3,6 +3,7 @@
 
   "Assets, Current": "Current Assets",
 
+  "Cash": "End Cash Position",
   "Cash, Cash Equivalents, Restricted Cash and Restricted Cash Equivalents": "End Cash Position",
   "Cash and Cash Equivalents, at Carrying Value": "End Cash Position",
   "Cash, Cash Equivalents, and Short-term Investments": "End Cash Position",
@@ -10,15 +11,20 @@
 
   "Short-term Investments": "Other Short Term Investments",
   "Restricted Cash and Investments, Current": "Other Short Term Investments",
+  "Restricted Cash and Cash Equivalents, Current": "Other Short Term Investments",
 
   "Accounts Receivable, after Allowance for Credit Loss, Current": "Receivables",
   "Accounts Receivable, after Allowance for Credit Loss": "Receivables",
   "Accounts Receivable": "Receivables",
 
   "Inventory, Net": "Inventory",
+  "Finished Goods": "Inventory",
+  "Work In Process": "Inventory",
 
   "Prepaid Expense and Other Assets, Current": "Other Current Assets",
   "Deferred Revenue, Current": "Other Current Assets",
+
+  "Gross PPE": "Gross PPE",
 
   "Property, Plant and Equipment, Net": "Net PPE",
 
@@ -34,32 +40,49 @@
   "Liabilities, Current": "Current Liabilities",
 
   "Accounts Payable, Current": "Accounts Payable",
+  "Payables": "Accounts Payable",
+  "Payables And Accrued Expenses": "Accounts Payable",
 
   "Long-term Debt, Current Maturities": "Current Debt",
+  "Capital Lease Obligations": "Current Debt",
 
   "Operating Lease, Liability, Current": "Other Current Liabilities",
   "Accrued Liabilities, Current": "Other Current Liabilities",
   "Dividends Payable, Current": "Other Current Liabilities",
   "Dividends Payable": "Other Current Liabilities",
+  "Current Accrued Expenses": "Other Current Liabilities",
+  "Income Tax Payable": "Other Current Liabilities",
+  "Interest Payable": "Other Current Liabilities",
+  "Total Tax Payable": "Other Current Liabilities",
 
   "Long-term Debt": "Long Term Debt",
   "Long-term Debt, Excluding Current Maturities": "Long Term Debt",
   "Long Term Debt": "Long Term Debt",
+  "Long Term Capital Lease Obligation": "Long Term Debt",
+  "Long-term debt": "Long Term Debt",
 
   "Operating Lease, Liability, Noncurrent": "Other Non-Current Liabilities",
   "Other Liabilities, Noncurrent": "Other Non-Current Liabilities",
   "Deferred Revenue, Noncurrent": "Other Non-Current Liabilities",
   "Deferred Income Tax Liabilities, Net": "Other Non-Current Liabilities",
   "Deferred Tax Liabilities, Net": "Other Non-Current Liabilities",
+  "Derivative Product Liabilities": "Other Non-Current Liabilities",
+  "Liabilities, Noncurrent": "Other Non-Current Liabilities",
+
   "Liability for Unpaid Claims and Claims Adjustment Expense, Incurred Claims": "Incurred Insurance Claims Liability",
   "Accrued capital expenditures": "Accrued Capital Expenditures Liability",
 
   "Stockholders' Equity Attributable to Parent": "Stockholders Equity",
+  "Common Stock Equity": "Stockholders Equity",
 
   "Common Stock, Value, Issued": "Capital Stock",
   "Common Stock": "Capital Stock",
   "Additional Paid in Capital": "Capital Stock",
   "Additional Paid in Capital, Common Stock": "Capital Stock",
+  "Limited Partnership Capital": "Capital Stock",
+  "Partners' Capital": "Capital Stock",
+  "Partners' Capital, Including Portion Attributable to Noncontrolling Interest": "Capital Stock",
+  "Total Partnership Capital": "Capital Stock",
 
   "Retained Earnings (Accumulated Deficit)": "Retained Earnings",
 
@@ -70,6 +93,8 @@
   "Stockholders' Equity Attributable to Noncontrolling Interest": "Minority Interest Equity",
   "Redeemable Noncontrolling Interest, Equity, Carrying Amount": "Redeemable Minority Interest",
   "Redeemable Noncontrolling Interest, Equity, Common, Carrying Amount": "Redeemable Common Minority Interest",
+  "Total Equity Gross Minority Interest": "Total Equity Gross Minority Interest",
+  "Redeemable Common Minority Interest": "Redeemable Common Minority Interest",
 
   "Accumulated Other Comprehensive Income (Loss), Net of Tax": "Accumulated Other Comprehensive Income",
   "AOCI, Debt Securities, Available-for-sale, Adjustment, after Tax": "AOCI AFS Securities Adjustment",

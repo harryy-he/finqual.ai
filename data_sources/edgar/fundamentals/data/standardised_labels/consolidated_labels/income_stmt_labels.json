@@ -21,6 +21,7 @@
 
   "Selling, General and Administrative Expense": "Selling General And Administration",
   "General and Administrative Expense": "General And Administration",
+  "Other General and Administrative Expense": "General And Administration",
   "Operating Expenses": "Operating Expenses",
   "Operating Costs and Expenses": "Operating Expenses",
   "Costs and Expenses": "Operating Expenses",
@@ -54,6 +55,8 @@
   "Operating Lease, Expense": "Operating Lease, Expense",
   "Real Estate Tax Expense": "Real Estate Taxes",
   "Taxes, Miscellaneous": "Miscellaneous Non-Income Taxes",
+  "Provision for Loan, Lease, and Other Losses": "Provision For Loan Leases And Other Losses",
+  "Provisionand Write Offof Assets": "Provision And Write Off Of Assets",
 
   "Depreciation, Depletion and Amortization": "Depreciation, Depletion and Amortization",
   "Depreciation": "Depreciation",
@@ -72,6 +75,7 @@
   "Amortization of Deferred Charges": "Amortization of Deferred Charges",
 
   "Operating Income (Loss)": "Operating Income",
+  "Total Operating Income As Reported": "Operating Income",
 
   "Interest Expense": "Interest Expense",
   "Interest Expense, Debt": "Interest Expense",
@@ -97,10 +101,12 @@
   "Amortization of Debt Issuance Costs and Discounts": "Amortization of Debt Issuance Costs",
 
   "Other Nonoperating Income (Expense)": "Other Non Operating Income Expense",
+  "Other Non Operating Income Expenses": "Other Non Operating Income Expense",
   "Nonoperating Income (Expense)": "Other Non Operating Income Expense",
   "Other Income": "Other Non Operating Income Expense",
   "Other Interest and Dividend Income": "Other Non Operating Income Expense",
   "Bank Owned Life Insurance Income": "Other Non Operating Income Expense",
+
   "Gain (Loss) on Investments": "Other Non Operating Income Expense",
   "Gain (Loss) on Disposition of Assets": "Other Non Operating Income Expense",
   "Gain (Loss) on Disposition of Property Plant Equipment": "Other Non Operating Income Expense",
@@ -113,7 +119,13 @@
   "Gain (Loss) on Sale of Investments": "Other Non Operating Income Expense",
   "Gain (Loss) on Sales of Loans, Net": "Other Non Operating Income Expense",
   "Realized Investment Gains (Losses)": "Other Non Operating Income Expense",
+  "Gain (Loss) on Disposition of Intangible Assets": "Other Non Operating Income Expense",
+  "Gain (Loss) on Sale of Financing Receivable": "Other Non Operating Income Expense",
+  "Gain (Loss) on Sale of Mortgage Loans": "Other Non Operating Income Expense",
+  "Fair Value, Option, Changes in Fair Value, Gain (Loss)": "Other Non Operating Income Expense",
   "Gain (Loss) on Sale of Assets and Asset Impairment Charges": "Asset Sale Gain Loss And Impairment",
+  "Market Risk Benefit, Change in Fair Value, Gain (Loss)": "Other Non Operating Income Expense",
+
   "Disposal Group, Not Discontinued Operation, Gain (Loss) on Disposal": "Asset Disposal Gain Loss",
   "Insured Event, Gain (Loss)": "Insured Event Gain Loss",
   "Deconsolidation, Gain (Loss), Amount": "Deconsolidation Gain Loss",
@@ -122,6 +134,7 @@
   "Debt Securities, Available-for-sale, Realized Gain (Loss)": "Debt Securities, Realised Gain Loss",
   "Debt Securities, Trading, Gain (Loss)": "Debt Securities, Realised Gain Loss",
   "Debt Securities, Gain (Loss)": "Debt Securities, Realised Gain Loss",
+  "Debt Securities, Realized Gain (Loss)": "Debt Securities, Realised Gain Loss",
 
   "Debt and Equity Securities, Unrealized Gain (Loss)": "Debt And Equity Securities, Unrealised Gain Loss",
   "Debt and Equity Securities, Realized Gain (Loss)": "Debt And Equity Securities, Realised Gain Loss",
@@ -130,12 +143,14 @@
   "Equity Securities, FV-NI, Realized Gain (Loss)": "Equity Securities, Realised Gain Loss",
   "Equity Securities, FV-NI, Gain (Loss)": "Equity Securities, Gain Loss",
   "Equity Securities, FV-NI, Unrealized Gain (Loss)": "Equity Securities, Unrealised Gain Loss",
+  "Equity Securities without Readily Determinable Fair Value, Impairment Loss, Annual Amount": "Equity Securities, Unrealised Gain Loss",
 
   "Unrealized Gain (Loss) on Investments": "Investments, Unrealised Gain Loss",
 
   "Marketable Securities, Unrealized Gain (Loss)": "Marketable Securities, Unrealized Gain (Loss)",
   "Marketable Securities, Realized Gain (Loss), Excluding Other-than-temporary Impairment Loss": "Marketable Securities, Realized Gain (Loss)",
   "Marketable Securities, Gain (Loss), Excluding Other-than-temporary Impairment Loss": "Marketable Securities, Gain (Loss)",
+  "Marketable Securities, Realized Gain (Loss)": "Marketable Securities, Realized Gain (Loss)",
 
   "Gain (Loss) on Sales of Mortgage Backed Securities (MBS)": "Gain (Loss) on Sales of Mortgage Backed Securities (MBS)",
   "Gains (Losses) on Sales of Investment Real Estate": "Gains (Losses) on Sales of Investment Real Estate",
@@ -149,6 +164,7 @@
   "Foreign Currency Transaction Gain (Loss), before Tax": "Foreign Currency Transaction Gain (Loss)",
   "Foreign Currency Transaction Gain (Loss) , Unrealized": "Foreign Currency Transaction Gain (Loss)",
   "Foreign Currency Transaction Gain (Loss), Realized": "Foreign Currency Transaction Gain (Loss)",
+  "Foreign Currency Transaction Gain (Loss), Unrealized": "Foreign Currency Transaction Gain (Loss)",
 
   "Income (Loss) from Equity Method Investments": "Income (Loss) from Equity Method Investments",
   "Income (Loss) from Equity Method Investments, Net of Dividends or Distributions": "Income (Loss) from Equity Method Investments",
@@ -177,6 +193,7 @@
   "Accretion Expense, Including Asset Retirement Obligations": "Accretion Expense Total",
   "Asset Retirement Obligation, Accretion Expense": "ARO Accretion Expense",
   "Accretion Expense": "Accretion Expense Row",
+  "Induced Conversion of Convertible Debt Expense": "Financing Costs Paid",
 
   "Income (Loss) from Continuing Operations before Income Taxes, Domestic": "Pretax Income",
   "Income (Loss) from Continuing Operations before Income Taxes, Noncontrolling Interest": "Pretax Income",
@@ -187,7 +204,10 @@
   "Deferred Income Tax Expense (Benefit)": "Deferred Income Tax Provision",
   "Deferred Other Tax Expense (Benefit)": "Deferred Other Tax Provision",
 
-  "Income (Loss) from Continuing Operations, Net of Tax, Including Portion Attributable to Noncontrolling Interest": "Net Income From Continuing Operations Total",
+  "Income (Loss) from Continuing Operations, Net of Tax, Including Portion Attributable to Noncontrolling Interest": "Net Income",
+  "Net Income Continuous Operations": "Net Income",
+  "Net Income From Continuing Operations": "Net Income",
+  "Net Income Including Noncontrolling Interests": "Net Income",
   "Income (Loss) from Continuing Operations, Net of Tax, Attributable to Parent": "Net Income",
   "Net Income (Loss) Attributable to Parent": "Net Income",
   "Net Income (Loss), Including Portion Attributable to Noncontrolling Interest": "Net Income",
