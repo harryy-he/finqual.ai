@@ -223,6 +223,16 @@ class EdgarDataset:
         return Path(__file__).parent.parent / "fundamentals" / "data"
 
     @staticmethod
+    def _labels_dir() -> Path:
+        """Path to standardised_labels/ relative to this file."""
+        return Path(__file__).parent.parent / "fundamentals" / "data" / "standardised_labels"
+
+    @staticmethod
+    def _trees_dir() -> Path:
+        """Path to taxonomy_trees/ relative to this file."""
+        return Path(__file__).parent.parent / "fundamentals" / "data" / "taxonomy_trees"
+
+    @staticmethod
     def _statement_trees(trees: dict[str, list]) -> dict[str, list]:
         """Filter to only statement-type trees (income, balance, cashflow)."""
         return {k: v for k, v in trees.items() if ' - Statement - ' in k}
@@ -241,7 +251,7 @@ class EdgarDataset:
     def _load_trees(self) -> dict[str, list[Node]]:
         """Load taxonomy trees from fundamentals/data/."""
         file_name = self._TREE_FILES.get(self.taxonomy, "gaap_trees.json")
-        path = self._data_dir() / file_name
+        path = self._trees_dir() / file_name
         trees: dict[str, list[Node]] = {}
 
         try:
@@ -263,11 +273,11 @@ class EdgarDataset:
         """
         # --- Load labelled_data (primary source) ---
         file_name = self._LABEL_FILES.get(self.taxonomy, "labelled_data.parquet")
-        path = self._data_dir() / file_name
+        path = self._labels_dir() / file_name
         df = pd.read_parquet(path)
 
         # Load label consolidation mapping
-        label_map_path = self._data_dir() / self._LABEL_CONSOLIDATION
+        label_map_path = self._labels_dir() / self._LABEL_CONSOLIDATION
         with open(label_map_path, "r", encoding="utf-8") as f:
             label_dict = json.load(f)
 
@@ -288,11 +298,11 @@ class EdgarDataset:
         labels_primary = df_counts[["concept", "yf", "prob"]]
         
         # --- Load gaap_labels (supplementary source) ---
-        gaap_path = self._data_dir() / "gaap_labels.parquet"
+        gaap_path = self._labels_dir() / "gaap_labels.parquet"
         gaap_df = pd.read_parquet(gaap_path)
         
         # Apply gaap_label_consolidation mapping to yf
-        gaap_consolidation_path = self._data_dir() / "gaap_label_consolidation.json"
+        gaap_consolidation_path = self._labels_dir() / "label_consolidation.json"
         with open(gaap_consolidation_path, "r", encoding="utf-8") as f:
             gaap_label_dict = json.load(f)
         
