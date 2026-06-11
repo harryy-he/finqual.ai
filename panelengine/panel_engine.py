@@ -7,7 +7,7 @@ from typing import Dict
 
 from providers.fred_provider import FredProvider
 from providers.edgar_provider import EdgarProvider
-from seriesengine.series_engine_v2 import SeriesEngineV2 as SeriesEngine
+from seriesengine.series_engine import SeriesEngine as SeriesEngine
 from providers.base_provider import BaseProvider
 
 
