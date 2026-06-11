@@ -612,6 +612,9 @@ class EdgarDataset:
         if isinstance(period_type, str):
             period_type = [period_type]
 
+        if isinstance(metrics, str):
+            metrics = [metrics]
+
         # Always include "instant" for balance sheet data
         period_type = list(set(period_type + ["instant"]))
 
