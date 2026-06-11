@@ -681,7 +681,13 @@ class EdgarDataset:
         engine = ProbabilisticRuleEngine(rules=rules, confidence_threshold=0.20)
         df_balanced = engine.process(df, metrics)
 
-        return df_balanced[0]
+        # Drop columns that are >80% empty
+        df = df_balanced[0]
+        threshold = 0.8 * len(df)
+        cols_to_keep = [col for col in df.columns if df[col].notna().sum() >= threshold]
+        df = df[cols_to_keep]
+
+        return df
 
     def get_balance(self, period_type: str | list[str], as_of_date: str | pd.Timestamp | None = None):
 
@@ -726,7 +732,13 @@ class EdgarDataset:
         engine = ProbabilisticRuleEngine(rules=rules, confidence_threshold=0.20)
         df_balanced = engine.process(df, metrics)
 
-        return df_balanced[0]
+        # Drop columns that are >80% empty
+        df = df_balanced[0]
+        threshold = 0.8 * len(df)
+        cols_to_keep = [col for col in df.columns if df[col].notna().sum() >= threshold]
+        df = df[cols_to_keep]
+
+        return df
 
     def get_cashflow(self, period_type: str | list[str], as_of_date: str | pd.Timestamp | None = None):
 
@@ -758,7 +770,13 @@ class EdgarDataset:
         engine = ProbabilisticRuleEngine(rules=rules, confidence_threshold=0.20)
         df_balanced = engine.process(df, metrics)
 
-        return df_balanced[0]
+        # Drop columns that are >80% empty
+        df = df_balanced[0]
+        threshold = 0.8 * len(df)
+        cols_to_keep = [col for col in df.columns if df[col].notna().sum() >= threshold]
+        df = df[cols_to_keep]
+
+        return df
 
 
 if __name__ == '__main__':
