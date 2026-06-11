@@ -766,11 +766,11 @@ if __name__ == '__main__':
 
     period = "annual"
 
-    # df_inc = edgar_ds.get_income(period)
-    # df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
+    df_inc = edgar_ds.get_income(period)
+    df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
 
     df_bs = edgar_ds.get_balance(period)
     df_bs_as_of = edgar_ds.get_balance(period, as_of_date="2025-09-30")
 
-    # df_cf = edgar_ds.get_cashflow(period)
-    # df_cf_as_of = edgar_ds.get_cashflow(period, as_of_date="2023-12-31")
+    df_cf = edgar_ds.get_cashflow(period)
+    df_cf_as_of = edgar_ds.get_cashflow(period, as_of_date="2023-12-31")
