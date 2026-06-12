@@ -600,7 +600,7 @@ class EdgarDataset:
         df_agg = (
             df_agg.sort_values(["filed", "yf", "total_confidence", "row_num"],
             ascending=[True, True, False, True])
-            .drop_duplicates(subset=["end", "yf"], keep="first")
+            .drop_duplicates(subset=["filed", "end", "yf"], keep="first")
             .drop(columns=["row_num"])
             .reset_index(drop=True)
         )
@@ -783,7 +783,7 @@ class EdgarDataset:
 
 
 if __name__ == '__main__':
-    edgar_ds = EdgarDataset("MSFT")
+    edgar_ds = EdgarDataset("CLVT")
 
     period = "annual"
 

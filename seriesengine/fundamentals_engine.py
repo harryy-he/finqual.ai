@@ -129,8 +129,8 @@ class FundamentalsEngine(SeriesEngine):
 
 
 if __name__ == "__main__":
-    engine = FundamentalsEngine(ticker="AMZN")
-    start_date = "2024-01-01"
+    engine = FundamentalsEngine(ticker="CLVT")
+    start_date = "2020-01-01"
 
     print("=" * 60)
     print("Fundamentals Engine Tests")
@@ -138,7 +138,7 @@ if __name__ == "__main__":
 
     print("\n1. get_income() - no filter")
     print("-" * 40)
-    df_income = engine.get_income("quarterly")
+    df_income = engine.get_income("annual")
     print(f"Columns: {df_income.columns[:5].tolist()} ... ({len(df_income.columns)} total)")
 
     print("\n2. get_income() - with start_date filter")

@@ -1,3 +1,6 @@
+1) the apply_confidence_scoring happens before as_of_date, and it keeps it for each individual filing, needs to incorporate filed as well
+
+
 add methods for institutional holdings:
 
 for a given 13-f filer, what is the change in portfolio weight for a given ticker
