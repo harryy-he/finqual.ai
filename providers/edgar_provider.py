@@ -1,5 +1,4 @@
 from __future__ import annotations
-from abc import ABC, abstractmethod
 
 import pandas as pd
 import requests
@@ -68,39 +67,45 @@ class EdgarProvider(BaseProvider):
         Retrieve structural metadata required for time-series calculations.
         
         For SEC data, we infer frequency from the data itself.
+        Supports both 'TICKER:CONCEPT:UNIT' and YF-style metric names.
         """
+        # Check if old format or YF-style
         parts = series_id.split(':')
-        if len(parts) < 3:
-            raise ValueError("series_id must be in format 'TICKER:CONCEPT:UNIT'")
         
-        ticker, concept, unit = parts[0], parts[1], parts[2]
-        cik = self._resolve_ticker_to_cik(ticker)
-        
-        url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
-        response = requests.get(url, headers=self.headers, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        
-        # Find the concept
-        facts = data.get('facts', {})
-        label = concept
-        description = ""
-        
-        for taxonomy in ['us-gaap', 'dei', 'ifrs']:
-            if taxonomy in facts and concept in facts[taxonomy]:
-                concept_data = facts[taxonomy][concept]
-                label = concept_data.get('label', concept)
-                description = concept_data.get('description', '')
-                break
+        if len(parts) >= 3:
+            # Old format: TICKER:CONCEPT:UNIT
+            ticker, concept, unit = parts[0], parts[1], parts[2]
+            cik = self._resolve_ticker_to_cik(ticker)
+            
+            url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+            response = requests.get(url, headers=self.headers, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+            
+            facts = data.get('facts', {})
+            label = concept
+            description = ""
+            
+            for taxonomy in ['us-gaap', 'dei', 'ifrs']:
+                if taxonomy in facts and concept in facts[taxonomy]:
+                    concept_data = facts[taxonomy][concept]
+                    label = concept_data.get('label', concept)
+                    description = concept_data.get('description', '')
+                    break
+        else:
+            # YF-style metric name
+            label = series_id
+            unit = "USD"
+            cik = None
+            description = ""
         
         # Estimate frequency from data
         df = self.fetch_vintages(series_id, "1900-01-01")
         
         if df.empty:
-            offset = pd.DateOffset(months=3)  # Default to quarterly
+            offset = pd.DateOffset(months=3)
             periods_per_year = 4
         else:
-            # Calculate average days between observations
             df_sorted = df.sort_values('date')
             dates = df_sorted['date'].drop_duplicates()
             if len(dates) > 1:
@@ -130,7 +135,7 @@ class EdgarProvider(BaseProvider):
             'periods_per_year': periods_per_year,
             'description': description,
             'cik': cik,
-            'taxonomy': 'us-gaap'  # Simplified
+            'taxonomy': 'us-gaap'
         }
 
 
