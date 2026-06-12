@@ -1,4 +1,4 @@
-1) the apply_confidence_scoring happens before as_of_date, and it keeps it for each individual filing, needs to incorporate filed as well
+1) the engine.process is removing filed information.
 
 
 add methods for institutional holdings:
