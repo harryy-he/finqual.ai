@@ -1,4 +1,4 @@
-1) the engine.process is removing filed information.
+1) the engine.process is removing filed information and keeping only one set of end values, so its losing any revision values (see CLVT)
 
 
 add methods for institutional holdings:
