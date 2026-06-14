@@ -221,15 +221,17 @@ class ProbabilisticRuleEngine:
         # Low confidence data floor cleaning rule
         df.loc[df["total_confidence"] < self.confidence_threshold, "val"] = 0.0
 
+        # ---
+
         # Generate output template pivot tables mapping raw metrics directly
         # Use 'max' to pick highest confidence value when duplicates exist
         val_pivot = df.pivot_table(
-            index="yf", columns="end", values="val", aggfunc="max"
+            index="yf", columns=["end", "filed"], values="val", aggfunc="max"
         ).reindex(metrics, fill_value=0.0)
 
         conf_pivot = df.pivot_table(
             index="yf",
-            columns="end",
+            columns=["end", "filed"],
             values="total_confidence",
             aggfunc="max",
         ).reindex(metrics, fill_value=0.0)
@@ -245,4 +247,6 @@ class ProbabilisticRuleEngine:
         non_zero_cols = balanced_df.columns[balanced_df.abs().sum() > 0]
         balanced_df = balanced_df[non_zero_cols]
 
-        return balanced_df.reindex(metrics).sort_index(axis=1), self.notes
+        balanced_df = balanced_df.reindex(metrics).sort_index(axis=1)
+
+        return balanced_df, self.notes
