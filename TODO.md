@@ -1,5 +1,8 @@
 1) the engine.process is removing filed information and keeping only one set of end values, so its losing any revision values (see CLVT)
 
+2) need to look at the calculation linkbase for custom tags (e.g. 2020-12-31 CLVT linkbase for cost of revenues is 
+"clvt_CostOfRevenuesExcludingDepreciationAndAmortization")
+
 
 add methods for institutional holdings:
 
