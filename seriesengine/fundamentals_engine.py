@@ -1,16 +1,7 @@
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
-# Add project root to path for imports
-_project_root = Path(__file__).parent.parent
-if str(_project_root) not in sys.path:
-    sys.path.insert(0, str(_project_root))
-
 import pandas as pd
 
-from providers.edgar_provider import EdgarProvider
+from providers.fundamentals_provider import FundamentalsProvider
 from seriesengine.series_engine import SeriesEngine
 
 
@@ -22,9 +13,9 @@ class FundamentalsEngine(SeriesEngine):
     get_income, get_balance_sheet, get_cashflow.
     """
 
-    def __init__(self, ticker: str, provider: EdgarProvider | None = None):
+    def __init__(self, ticker: str, provider: FundamentalsProvider | None = None):
         self.ticker = ticker.upper()
-        self._provider = provider or EdgarProvider(self.ticker)
+        self._provider = provider or FundamentalsProvider(self.ticker)
         # Access the underlying EdgarDataset client
         self._client = self._provider.client
         super().__init__(provider=self._provider)
