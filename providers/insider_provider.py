@@ -100,6 +100,7 @@ class InsiderProvider:
 
         # series_id is ignored - we use the ticker from init
         df = self.client.get_insider_form_period(start_date)
+        df["Direction"] = df["AcquisitionDisposal"].map({"A": 1, "D": -1})
 
         # Cache result
         if self.use_cache:

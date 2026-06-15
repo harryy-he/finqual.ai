@@ -3,6 +3,8 @@
 2) need to look at the calculation linkbase for custom tags (e.g. 2020-12-31 CLVT linkbase for cost of revenues is 
 "clvt_CostOfRevenuesExcludingDepreciationAndAmortization")
 
+3) insider_engine, should give a daily series that gives daily buys/sells
+
 
 add methods for institutional holdings:
 

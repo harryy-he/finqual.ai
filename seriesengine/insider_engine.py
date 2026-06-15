@@ -320,7 +320,7 @@ class InsiderEngine(SeriesEngine):
 
 if __name__ == "__main__":
     engine = InsiderEngine(ticker="AAPL")
-    start_date = "2024-01-01"
+    start_date = "2025-12-31"
 
     print("=" * 60)
     print("Insider Engine Tests")
@@ -346,7 +346,7 @@ if __name__ == "__main__":
 
     print("\n4. get_flow() — monthly aggregation")
     print("-" * 40)
-    df_flow_m = engine.get_flow(start_date, freq="ME")
+    df_flow_m = engine.get_flow(start_date, freq="M")
     print(df_flow_m.head(6))
 
     print("\n5. get_signal() — rolling z-score (63d)")
