@@ -202,10 +202,16 @@ class InsiderEngine(SeriesEngine):
         freq: str = "D",
     ) -> PITDataFrame:
         """
-        Compute a rolling buy/sell pressure signal from net insider flows.
+        Compute rolling buy/sell/net insider activity over a trailing window.
 
-        The signal is defined as the rolling z-score of net_shares, useful
-        for identifying unusual accumulation or distribution periods.
+        Rather than collapsing activity into a single net figure, this
+        produces three parallel series — rolling buys, rolling sells, and
+        rolling net — over the trailing `window` observations. Buys and
+        sells carry independent information: high buys AND high sells in
+        the same window (high insider turnover / controversy) looks very
+        different from low/low (quiet stock), even though both could net
+        to a similar value. Each of the three series also gets its own
+        z-score and percentile rank, computed independently.
 
         Parameters
         ----------
@@ -225,8 +231,10 @@ class InsiderEngine(SeriesEngine):
         Returns
         -------
         PITDataFrame
-            Flow data with additional signal columns:
-            rolling_mean, rolling_std, z_score, percentile_rank.
+            Flow data with rolling buy/sell/net columns:
+                rolling_buys, rolling_sells, rolling_net,
+                buys_z, sells_z, net_z,
+                buys_pct, sells_pct, net_pct
         """
         # Buffer start date for rolling warmup
         buffered_start = self._buffered_start(start_date)
@@ -239,14 +247,37 @@ class InsiderEngine(SeriesEngine):
         if df.empty:
             return PITDataFrame(pd.DataFrame(), pit_date_col="filingDate")
 
-        vals = pd.to_numeric(df["net_shares"], errors="coerce")
-        rolling_mean = vals.rolling(window=window, min_periods=min(window, 2)).mean()
-        rolling_std = vals.rolling(window=window, min_periods=min(window, 2)).std()
+        # Rolling stats MUST be computed in the order information became known
+        # (filingDate), not reference_period order. A transaction reported late
+        # can have an old reference_period but a recent filingDate; sorting by
+        # reference_period would let it leak into an earlier point in the
+        # rolling window than it was actually knowable as of that filingDate.
+        df = df.sort_values(["filingDate", "reference_period"]).reset_index(drop=True)
 
-        df["rolling_mean"] = rolling_mean
-        df["rolling_std"] = rolling_std
-        df["z_score"] = (vals - rolling_mean) / rolling_std
-        df["percentile_rank"] = vals.rank(pct=True) * 100
+        min_p = min(window, 2)
+
+        for raw_col, roll_col in [
+            ("buy_shares", "rolling_buys"),
+            ("sell_shares", "rolling_sells"),
+            ("net_shares", "rolling_net"),
+        ]:
+            vals = pd.to_numeric(df[raw_col], errors="coerce")
+            rolling_sum = vals.rolling(window=window, min_periods=min_p).sum()
+            df[roll_col] = rolling_sum
+
+        # Z-score and percentile rank computed independently per series,
+        # over the rolling sums themselves (i.e. "is this window's buy
+        # activity unusual relative to recent history of buy windows").
+        for prefix, roll_col in [
+            ("buys", "rolling_buys"),
+            ("sells", "rolling_sells"),
+            ("net", "rolling_net"),
+        ]:
+            series = df[roll_col]
+            roll_mean = series.rolling(window=window, min_periods=min_p).mean()
+            roll_std = series.rolling(window=window, min_periods=min_p).std()
+            df[f"{prefix}_z"] = (series - roll_mean) / roll_std
+            df[f"{prefix}_pct"] = series.rank(pct=True) * 100
 
         # Filter back to requested start
         df = df[
@@ -310,6 +341,171 @@ class InsiderEngine(SeriesEngine):
         )
 
     # ------------------------------------------------------------------
+    # ML-ready daily panel
+    # ------------------------------------------------------------------
+
+    def get_daily_panel(
+        self,
+        start_date: str,
+        end_date: str | None = None,
+        as_of_date: str | None = None,
+        role_filter: str | None = None,
+        transaction_filter: list[str] | str | None = None,
+        window: int = 63,
+        calendar: pd.DatetimeIndex | list[str] | None = None,
+        feature_cols: list[str] | None = None,
+    ) -> pd.DataFrame:
+        """
+        Produce a dense, leakage-safe daily feature panel for ML.
+
+        Each row is one calendar day; each column is a feature, expanded
+        from sparse filing events using PITDataFrame.to_pit_series()
+        (merge_asof, backward direction — only filingDate <= day is used).
+        This is the method to call when joining insider features onto a
+        price/returns panel for model training.
+
+        Parameters
+        ----------
+        start_date : str
+            Lower bound for the output panel (warmup is buffered internally
+            so rolling features aren't NaN at the start).
+        end_date : str, optional
+            Upper bound for the output panel. Defaults to today.
+        as_of_date : str, optional
+            Global freeze — if set, no filing after this date feeds ANY row,
+            simulating "what would have been knowable as of as_of_date".
+        role_filter, transaction_filter : see get_flow()
+        window : int
+            Rolling window (in flow observations) used by get_signal().
+        calendar : DatetimeIndex or list[str], optional
+            If supplied, the panel is reindexed onto this exact set of
+            dates (e.g. a trading calendar) instead of every calendar day.
+            Reindexing is itself an as-of operation — no lookahead.
+        feature_cols : list[str], optional
+            Which signal columns to expand. Defaults to the rolling
+            buy/sell/net series: ['rolling_buys', 'rolling_sells',
+            'rolling_net', 'buys_z', 'sells_z', 'net_z'].
+
+        Returns
+        -------
+        pd.DataFrame
+            Columns: date, ticker, <feature_cols...>, days_since_last_filing.
+            One row per day (or per `calendar` date). Values are
+            forward-filled from the last known filing as of that day.
+        """
+        if feature_cols is None:
+            feature_cols = ["rolling_buys", "rolling_sells", "rolling_net",
+                             "buys_z", "sells_z", "net_z"]
+
+        sig = self.get_signal(
+            start_date, as_of_date, role_filter, transaction_filter, window
+        )
+
+        requested_start = pd.to_datetime(start_date).normalize()
+        end_dt = pd.to_datetime(end_date).normalize() if end_date else None
+
+        if sig.empty:
+            idx = (
+                pd.to_datetime(pd.Index(calendar)).normalize()
+                if calendar is not None
+                else pd.date_range(requested_start, end_dt or pd.Timestamp.now().normalize(), freq="D")
+            )
+            panel = pd.DataFrame({"date": idx})
+            panel["ticker"] = self.ticker
+            for col in feature_cols:
+                panel[col] = pd.NA
+            panel["days_since_last_filing"] = pd.NA
+            return panel
+
+        # Expand each feature column independently via the real
+        # to_pit_series() (merge_asof, backward) then join on date.
+        panels = []
+        for col in feature_cols:
+            if col not in sig.columns:
+                continue
+            expanded = sig.to_pit_series(
+                value_col=col, fill=True, start_date=start_date, end_date=end_date
+            )
+            panels.append(expanded.set_index("date"))
+
+        panel = pd.concat(panels, axis=1).reset_index() if panels else pd.DataFrame({"date": []})
+
+        # days_since_last_filing: also computed via merge_asof so it's
+        # PIT-consistent with the feature columns above.
+        sig_dates = sig.copy()
+        sig_dates["filingDate"] = pd.to_datetime(sig_dates["filingDate"])
+        sig_dates = sig_dates.sort_values("filingDate")
+
+        panel["date"] = pd.to_datetime(panel["date"])
+        panel = pd.merge_asof(
+            panel.sort_values("date"),
+            sig_dates[["filingDate"]],
+            left_on="date",
+            right_on="filingDate",
+            direction="backward",
+        )
+        panel["days_since_last_filing"] = (panel["date"] - panel["filingDate"]).dt.days
+        panel = panel.drop(columns=["filingDate"])
+
+        # Reindex onto an explicit calendar if supplied (e.g. trading days)
+        if calendar is not None:
+            cal = pd.to_datetime(pd.Index(calendar)).normalize().sort_values()
+            panel = pd.merge_asof(
+                pd.DataFrame({"date": cal}),
+                panel.sort_values("date"),
+                on="date",
+                direction="backward",
+            )
+
+        panel["ticker"] = self.ticker
+        panel = panel[panel["date"] >= requested_start]
+        if end_dt is not None:
+            panel = panel[panel["date"] <= end_dt]
+
+        panel["date"] = panel["date"].dt.strftime("%Y-%m-%d")
+        cols = ["date", "ticker"] + feature_cols + ["days_since_last_filing"]
+        cols = [c for c in cols if c in panel.columns]
+        return panel[cols].reset_index(drop=True)
+
+    @staticmethod
+    def get_panel(
+        tickers: list[str],
+        start_date: str,
+        end_date: str | None = None,
+        as_of_date: str | None = None,
+        role_filter: str | None = None,
+        transaction_filter: list[str] | str | None = None,
+        window: int = 63,
+        calendar: pd.DatetimeIndex | list[str] | None = None,
+        feature_cols: list[str] | None = None,
+    ) -> pd.DataFrame:
+        """
+        Batch get_daily_panel() across multiple tickers into one long panel.
+
+        Failures for individual tickers are skipped with a warning rather
+        than aborting the whole batch, since a single bad ticker shouldn't
+        block panel construction for the rest of a universe.
+
+        Returns
+        -------
+        pd.DataFrame
+            Stacked panel with columns: date, ticker, <feature_cols...>,
+            days_since_last_filing. One row per (ticker, date).
+        """
+        frames = []
+        for ticker in tickers:
+            try:
+                engine = InsiderEngine(ticker=ticker)
+                frames.append(engine.get_daily_panel(
+                    start_date, end_date, as_of_date, role_filter,
+                    transaction_filter, window, calendar, feature_cols,
+                ))
+            except Exception as e:
+                print(f"[skip] {ticker}: {type(e).__name__}: {e}")
+
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+    # ------------------------------------------------------------------
     # Metadata
     # ------------------------------------------------------------------
 
@@ -349,10 +545,11 @@ if __name__ == "__main__":
     df_flow_m = engine.get_flow(start_date, freq="M")
     print(df_flow_m.head(6))
 
-    print("\n5. get_signal() — rolling z-score (63d)")
-    print("-" * 40)
-    df_sig = engine.get_signal(start_date, window=63)
-    print(df_sig[["filingDate", "reference_period", "net_shares", "z_score"]].head(6))
+    # print("\n5. get_signal() — rolling buys/sells/net (63-window)")
+    # print("-" * 40)
+    # df_sig = engine.get_signal(start_date, window=63)
+    # print(df_sig[["filingDate", "reference_period", "rolling_buys",
+    #               "rolling_sells", "rolling_net", "net_z"]].head(6))
 
     print("\n6. get_csuite_flow()")
     print("-" * 40)
@@ -364,6 +561,19 @@ if __name__ == "__main__":
     df_om = engine.get_open_market_flow(start_date)
     print(df_om.head(5))
 
-    print("\n8. get_metadata()")
+    print("\n8. get_daily_panel() — single ticker, ML-ready")
+    print("-" * 40)
+    df_panel = engine.get_daily_panel(start_date, window=63)
+    print(f"Rows: {len(df_panel)}")
+    print(df_panel.head(5))
+    print(df_panel.tail(5))
+
+    print("\n9. get_panel() — multi-ticker batch")
+    print("-" * 40)
+    df_multi = InsiderEngine.get_panel(["AAPL", "MSFT"], start_date)
+    print(f"Rows: {len(df_multi)}")
+    print(df_multi.groupby("ticker").head(2))
+
+    print("\n10. get_metadata()")
     print("-" * 40)
     print(engine.get_metadata())
