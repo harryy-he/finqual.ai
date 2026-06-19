@@ -1,5 +1,15 @@
 1) the engine.process is removing filed information and keeping only one set of end values, so its losing any revision values (see CLVT)
 
+2)
+get_income_statement(
+    ticker: str,
+    as_of_date: date | None = None,      # PIT cutoff on known_date; None = today
+    start_period: date | None = None,    # period_date lower bound
+    end_period: date | None = None,      # period_date upper bound
+    include_revisions: bool = False,     # False = collapse to latest-known-per-period; True = every revision
+)
+
+3)
 
 add methods for institutional holdings:
 
