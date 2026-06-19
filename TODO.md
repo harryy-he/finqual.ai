@@ -11,6 +11,8 @@
     include_revisions: bool = False,     # False = collapse to latest-known-per-period; True = every revision
 )
 
+so every single dataset should have identifier, metric, as_of_date, reference_date, revision_number
+
 4) make sure all methods return the format that will go into SQL. a separate transformer class (the API) will set above this
 
 5) some companies do not report gross profit or cost of revenue (e.g. AMZN or CLVT), so we just set both to 0 if both are nan
