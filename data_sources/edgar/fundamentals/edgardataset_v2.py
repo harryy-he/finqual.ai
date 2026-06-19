@@ -622,7 +622,12 @@ class EdgarDataset:
         df = self.clean_raw_df(df)
         df = self.normalise_periods(df)
 
-        df = df[(df["period_type"].isin(period_type))]
+        df = df[
+            df["period_type"].isin(period_type)
+            & (df["is_primary_period"])
+            ]
+
+        # Note some filings are not included in is_primary_period as they are before the SEC EDGAR time
 
         # Iterating through and calculating nodes
         df = self.apply_calculations(df)
@@ -633,13 +638,13 @@ class EdgarDataset:
         # df_test = df[df['concept'] == 'CommonStocksIncludingAdditionalPaidInCapital']
         # df_test = df[df['yf'] == 'Selling General And Administration']
 
-        df = df.drop_duplicates(subset=["end", "val"], keep="first").sort_values(by=["yf", "end"], ascending=[True, False])
+        df = df.drop_duplicates(subset=["filed", "end", "val"], keep="first").sort_values(by=["yf", "end"], ascending=[True, False])
 
         df = df[df['yf'].isin(metrics)].sort_values(by=["yf", "end"])
 
         df = self.apply_confidence_scoring(df)
 
-        df = df.sort_values(by=["end"], ascending=False)
+        df = df.sort_values(by=["end", "filed"], ascending=[False, True])
         df["end"] = pd.to_datetime(df["end"]).dt.strftime("%Y-%m-%d")
         df["filed"] = pd.to_datetime(df["filed"]).dt.strftime("%Y-%m-%d")
 
@@ -787,9 +792,9 @@ class EdgarDataset:
 
 
 if __name__ == '__main__':
-    edgar_ds = EdgarDataset("CLVT")
+    edgar_ds = EdgarDataset("AMZN")
 
-    period = "quarterly"
+    period = "annual"
 
     df_inc = edgar_ds.get_income(period)
     df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
