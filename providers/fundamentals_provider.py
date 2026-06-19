@@ -7,7 +7,7 @@ from providers.base_provider import BaseProvider
 from data_sources.edgar.fundamentals.edgardataset_v2 import EdgarDataset
 
 
-class EdgarProvider(BaseProvider):
+class FundamentalsProvider(BaseProvider):
     """
     SEC EDGAR provider implementing the BaseProvider interface.
     
@@ -141,4 +141,4 @@ class EdgarProvider(BaseProvider):
 
 if __name__ == '__main__':
 
-    df = EdgarProvider("AMZN").fetch_vintages("Total Revenue", "2025-12-31")
+    df = FundamentalsProvider("AMZN").fetch_vintages("Total Revenue", "2025-12-31")

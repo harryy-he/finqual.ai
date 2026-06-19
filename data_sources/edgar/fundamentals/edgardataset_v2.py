@@ -626,12 +626,14 @@ class EdgarDataset:
 
         # Iterating through and calculating nodes
         df = self.apply_calculations(df)
-        df = self.apply_concept_mapping(df).sort_values(by=["yf", "concept", "filed"], ascending=[True, False, False])
+        df = self.apply_concept_mapping(df).sort_values(by=["yf", "concept", "end", "filed"], ascending=[True, False, False, True])
 
-        df = df[df['prob'] >= 0.5]
+        df = df[df['prob'] >= 0.8]
 
         # df_test = df[df['concept'] == 'CommonStocksIncludingAdditionalPaidInCapital']
         # df_test = df[df['yf'] == 'Selling General And Administration']
+
+        df = df.drop_duplicates(subset=["end", "val"], keep="first").sort_values(by=["yf", "end"], ascending=[True, False])
 
         df = df[df['yf'].isin(metrics)].sort_values(by=["yf", "end"])
 
@@ -640,6 +642,8 @@ class EdgarDataset:
         df = df.sort_values(by=["end"], ascending=False)
         df["end"] = pd.to_datetime(df["end"]).dt.strftime("%Y-%m-%d")
         df["filed"] = pd.to_datetime(df["filed"]).dt.strftime("%Y-%m-%d")
+
+        df = df[df['total_confidence'] >= 0.8]
 
         return df
 
@@ -785,7 +789,7 @@ class EdgarDataset:
 if __name__ == '__main__':
     edgar_ds = EdgarDataset("CLVT")
 
-    period = "annual"
+    period = "quarterly"
 
     df_inc = edgar_ds.get_income(period)
     df_inc_as_of = edgar_ds.get_income(period, as_of_date="2023-12-31")
