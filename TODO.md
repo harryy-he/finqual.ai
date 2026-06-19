@@ -11,7 +11,7 @@
     include_revisions: bool = False,     # False = collapse to latest-known-per-period; True = every revision
 )
 
-
+4) make sure all methods return the format that will go into SQL. a separate transformer class (the API) will set above this
 
 add methods for institutional holdings:
 
