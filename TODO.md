@@ -3,7 +3,14 @@
 2) need to look at the calculation linkbase for custom tags (e.g. 2020-12-31 CLVT linkbase for cost of revenues is 
 "clvt_CostOfRevenuesExcludingDepreciationAndAmortization")
 
-3) insider_engine, should give a daily series that gives daily buys/sells
+3) get_income_statement(
+    ticker: str,
+    as_of_date: date | None = None,      # PIT cutoff on known_date; None = today
+    start_period: date | None = None,    # period_date lower bound
+    end_period: date | None = None,      # period_date upper bound
+    include_revisions: bool = False,     # False = collapse to latest-known-per-period; True = every revision
+)
+
 
 
 add methods for institutional holdings:
