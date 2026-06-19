@@ -13,6 +13,8 @@
 
 4) make sure all methods return the format that will go into SQL. a separate transformer class (the API) will set above this
 
+5) some companies do not report gross profit or cost of revenue (e.g. AMZN or CLVT), so we just set both to 0 if both are nan
+
 add methods for institutional holdings:
 
 for a given 13-f filer, what is the change in portfolio weight for a given ticker
