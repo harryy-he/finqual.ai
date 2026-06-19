@@ -20,6 +20,7 @@ class XBRLParser:
         """
         UNIVERSAL CLEANER: Extracts the pure element core name.
         Handles both schema hashes (#us-gaap_Assets) and locator patterns (loc_Assets).
+        e.g. aapl_IPhoneMember -> IPhoneMember
         """
         if '#' in href_or_label:
             raw_target = href_or_label.split('#')[-1]
@@ -39,7 +40,10 @@ class XBRLParser:
         return raw_target
 
     def parse_contexts(self, root) -> dict:
-        """Parses contexts dynamically independent of XML namespace variations."""
+        """
+        Parses contexts dynamically independent of XML namespace variations.
+        e.g. geography for iPhone sales
+        """
         contexts = {}
         for ctx in root.findall(
                 './/{http://www.xbrl.org/2003/instance}context'):
@@ -175,8 +179,8 @@ if __name__ == "__main__":
     print("--- Checking Translated Member Labels ---")
     iphone_check = df_facts[df_facts['member'] == 'IPhoneMember']
 
-    from gemini.gemini_api import GeminiAPI
-
-    test = GeminiAPI().prompt(f"You are a financial parser for financial statements"
-                              f"for SEC filings. Parse {df_facts.head(5).to_json()} into standardised"
-                              f"line items.", False)
+    # from gemini.gemini_api import GeminiAPI
+    #
+    # test = GeminiAPI().prompt(f"You are a financial parser for financial statements"
+    #                           f"for SEC filings. Parse {df_facts.head(5).to_json()} into standardised"
+    #                           f"line items.", False)

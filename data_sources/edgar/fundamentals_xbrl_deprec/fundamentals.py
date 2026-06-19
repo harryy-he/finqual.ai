@@ -21,7 +21,7 @@ from data_sources.edgar.client.edgarclient import EdgarClient
 from fundamentals_parser import XBRLParser
 
 # Path to GAAP labels mapping (relative to fundamentals_v2)
-_GAAP_LABELS_PATH = Path(__file__).parent.parent / "fundamentals" / "data" / "gaap_labels.parquet"
+_GAAP_LABELS_PATH = Path(__file__).parent.parent / "fundamentals" / "data" / "standardised_labels" / "labelled_data" /"gaap_labels.parquet"
 
 # Default headers for SEC requests
 SEC_HEADERS = {
@@ -301,7 +301,7 @@ class FundamentalsV2:
 
 if __name__ == "__main__":
     # Test with AAPL
-    fv2 = FundamentalsV2("MSFT")
+    fv2 = FundamentalsV2("AVGO")
 
     # Target the most recent 10-K filing available
     df_10k = fv2.get_filings()
